@@ -206,6 +206,9 @@ export const MESSAGES_FR = {
   'now.phaseLaneTitle': 'Jusqu’à 10:00 : chacun dans sa lane, contres et consignes de lane',
   'now.phaseTeam': '⚔ Teamfights',
   'now.phaseTeamTitle': 'Après 10:00, plus de lanes : tous les ennemis sont jugés pareil, consignes d’équipe',
+  'scoreboard.reminder': 'Tiens TAB 2 s',
+  'scoreboard.reminderTitle':
+    'Les objets des ennemis ne se voient que dans le tableau TAB : tiens TAB 2 secondes pour que l’appli les voie (rappel toutes les 3 min)',
   'now.midBossTaken': 'Mid Boss pris',
   'now.midBossTakenTitle':
     "L'application ne voit pas le Mid Boss : clique quand une équipe le tue, elle compte sa réapparition (7, puis 6, puis 5 min)",

@@ -63,6 +63,8 @@ function stagedState(lang) {
     dl_inventoryStatus: JSON.stringify({ itemIds: OWNED, occupied: OWNED.length, locked: 2, unmatched: 0 }),
     dl_currentSouls: '2857',
     dl_board: JSON.stringify(board),
+    // Scoreboard just seen: no "Hold TAB" reminder on the screenshots
+    dl_scoreboardSeenAt: String(Date.now()),
   };
 }
 

@@ -193,6 +193,9 @@ export const MESSAGES_IT: Messages = {
   'now.phaseLaneTitle': 'Fino a 10:00: ognuno nella sua corsia, counter e indicazioni di corsia',
   'now.phaseTeam': '⚔ Teamfight',
   'now.phaseTeamTitle': 'Dopo 10:00 non ci sono più corsie: tutti i nemici valgono uguale, indicazioni di squadra',
+  'scoreboard.reminder': 'Tieni TAB 2 s',
+  'scoreboard.reminderTitle':
+    'Gli oggetti dei nemici si vedono solo nella tabella TAB: tieni premuto TAB 2 secondi perché l’app li veda (promemoria ogni 3 min)',
   'now.midBossTaken': 'Mid Boss preso',
   'now.midBossTakenTitle':
     "L'app non vede il Mid Boss: clicca quando una squadra lo uccide, conta la sua ricomparsa (7, poi 6, poi 5 min)",

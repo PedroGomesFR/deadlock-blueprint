@@ -59,6 +59,7 @@ import {
 } from './services/recommendations';
 import { computeBuyQueue, estimateClockS, getSpikeSafeSlotPlans, isLaneOver } from './services/buyQueue';
 import { PlanSwap, planBuild } from './services/buildPlanner';
+import { needsScoreboardLook } from './services/scoreboard';
 import { PlanHeading } from './components/PlanHeading';
 import {
   inBuyOrder,
@@ -201,6 +202,8 @@ const PLAN_SWAPS_KEY = 'dl_planSwaps';
 const BOARD_KEY = 'dl_board';
 // Mid Boss kills marked by hand this match (services/nowAdvice.ts), shared with the overlay
 const MID_BOSS_KEY = 'dl_midBoss';
+// When the scoreboard (TAB) was last seen: the reminder to hold TAB (main window writes, overlay reads)
+const SCOREBOARD_SEEN_KEY = 'dl_scoreboardSeenAt';
 // First launch done (language and game logs chosen)
 const ONBOARDED_KEY = 'dl_onboarded';
 
@@ -335,6 +338,16 @@ export function App() {
       return null;
     }
   });
+  const [scoreboardSeenAt, setScoreboardSeenAt] = useState<number | null>(() => {
+    const v = Number(localStorage.getItem(SCOREBOARD_SEEN_KEY));
+    return v > 0 ? v : null;
+  });
+  const scoreboardSeenWriteRef = useRef(0);
+  const storeScoreboardSeenAt = useCallback((at: number | null) => {
+    setScoreboardSeenAt(at);
+    if (at) localStorage.setItem(SCOREBOARD_SEEN_KEY, String(at));
+    else localStorage.removeItem(SCOREBOARD_SEEN_KEY);
+  }, []);
   const storeMidBoss = useCallback((state: MidBossState | null) => {
     setMidBoss(state);
     if (state) localStorage.setItem(MID_BOSS_KEY, JSON.stringify(state));
@@ -424,6 +437,8 @@ export function App() {
         setFedEnemyIds(JSON.parse(localStorage.getItem(FED_ENEMIES_KEY) || '[]'));
         setBoard(JSON.parse(localStorage.getItem(BOARD_KEY) || 'null'));
         setMidBoss(JSON.parse(localStorage.getItem(MID_BOSS_KEY) || 'null'));
+        const seenAt = Number(localStorage.getItem(SCOREBOARD_SEEN_KEY));
+        setScoreboardSeenAt(seenAt > 0 ? seenAt : null);
         setLockedNext(JSON.parse(localStorage.getItem('dl_lockedNext') || 'null'));
         setInventoryStatus(JSON.parse(localStorage.getItem('dl_inventoryStatus') || 'null'));
       } catch {
@@ -858,11 +873,12 @@ export function App() {
     setInventoryStatus(null);
     storeFedEnemies([]);
     storeMidBoss(null);
+    storeScoreboardSeenAt(null);
     setLaneOverLatched(false);
     // A new match starts from the queue's head, not from the item locked at the end of the last one
     setLockedNext(null);
     localStorage.removeItem('dl_lockedNext');
-  }, [storeFedEnemies, storeMidBoss, storePlanSwaps, storeSoldItems]);
+  }, [storeFedEnemies, storeMidBoss, storePlanSwaps, storeScoreboardSeenAt, storeSoldItems]);
 
   const boardJsonRef = useRef<string>(JSON.stringify(board));
 
@@ -1049,6 +1065,12 @@ export function App() {
         } catch (err) {
           console.warn('Journal de partie :', err);
         }
+        // Scoreboard seen: the "Hold TAB" reminder goes away (stored every 5 s at most, the overlay reads it)
+        const seenAt = Date.now();
+        if (detection.scoreboardOpen && seenAt - scoreboardSeenWriteRef.current >= 5000) {
+          scoreboardSeenWriteRef.current = seenAt;
+          storeScoreboardSeenAt(seenAt);
+        }
       } finally {
         releaseGameFrame(frame);
       }
@@ -1067,7 +1089,7 @@ export function App() {
     } finally {
       isScanningRef.current = false;
     }
-  }, [selectedSourceId, buildItemIds, isDiagnosticsOpen, applyMatchUpdate]);
+  }, [selectedSourceId, buildItemIds, isDiagnosticsOpen, applyMatchUpdate, storeScoreboardSeenAt]);
 
   // Run initial scan + ultra-fast silent background scan every 350ms (near-instantaneous item updates)
   useEffect(() => {
@@ -1432,6 +1454,11 @@ export function App() {
         <span title={t(laneOver ? 'now.phaseTeamTitle' : 'now.phaseLaneTitle')}>
           {t(laneOver ? 'now.phaseTeam' : 'now.phaseLane')}
         </span>
+        {needsScoreboardLook(clockS, scoreboardSeenAt, nowMs) && (
+          <Badge tone="accent" solid title={t('scoreboard.reminderTitle')} className="tabular-nums">
+            ⌨ {t('scoreboard.reminder')}
+          </Badge>
+        )}
         <span className={midBossAlive ? 'text-choice-300' : ''}>
           🐉{' '}
           {midBossAlive

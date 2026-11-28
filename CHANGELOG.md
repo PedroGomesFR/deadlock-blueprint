@@ -11,6 +11,7 @@
 - **Counters come from the numbers first.** For every item your hero buys, the app now knows how it does against each enemy, compared with the items bought at the same time of the game, all heroes together, then your hero's own games. A counter from an enemy's type ("healer" → Healbane) is left out when the numbers say it does nothing for your hero against that enemy: Healbane did +0.3 points against Lady Geist across all heroes, regeneration items +3 to +4.
   - **"Where your build is heading"**: under the spike bars (and in the overlay), the next big items of your build, replacements marked ⇄.
   - "Why this item?" shows that win rate for the current phase.
+- **The app recognizes the scoreboard (TAB, also shown while you are dead)**, the only screen where the enemies' items are visible. With game logs on, it keeps a picture of it every 5 s while it is open (`tab_*.jpg`): they will be used to read every player's items and souls, so the counters can answer the enemies' real builds. A "Hold TAB 2 s" reminder shows next to the match clock (main window and overlay) when the scoreboard has not been seen for 3 minutes.
 
 ### Fixed
 - **The weekly data update read 40 times less**: one request per hero instead of one per enemy for the items against each enemy (~2.6 GB a week instead of ~104 GB, more than the API's hourly budget).

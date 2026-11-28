@@ -1,6 +1,7 @@
 import Tesseract from 'tesseract.js';
 import { HEROES_DB, ITEMS_DB, ItemCategory, LaneColor } from '../data/deadlockData';
 import officialIconsMap from '../data/officialIconsMap.json';
+import { readScoreboardCorners, SCOREBOARD_MIN_PLAYERS, SCOREBOARD_REGION } from './scoreboard';
 
 export interface VisionDetectionResult {
   detectedHeroId?: string;
@@ -16,6 +17,7 @@ export interface VisionDetectionResult {
   lockedSlotsCount?: number; // inventory slots still locked (padlock icon)
   hudVisible?: boolean; // in-game top bar (team score boxes) visible
   shopOpen?: boolean; // shop (B) open: inventory and souls read at their shop position
+  scoreboardOpen?: boolean; // scoreboard (TAB, or while dead) open: every player's items under the top bar
   inventorySlots?: InventorySlotReading[]; // what each of the 12 slots looked like (game log, diagnostics)
   highlightedHeroId?: string; // hero of the highlighted (own) portrait in the top bar
   abilityHeroId?: string; // hero matched by the ability icons (less reliable, cooldown numbers fool it)
@@ -2160,6 +2162,21 @@ export async function analyzeDeadlockScreen(
         }
       }
 
+      // 3B. SCOREBOARD (TAB, or on its own while dead): the players' item grids under the top bar (scoreboard.ts)
+      let scoreboardOpen = false;
+      if (isDeadlockTopBarVisible && !isShopOpen) {
+        const r = SCOREBOARD_REGION;
+        const board = readScoreboardCorners(fullCtx.getImageData(r.x, r.y, r.w, r.h).data);
+        scoreboardOpen = board.players >= SCOREBOARD_MIN_PLAYERS;
+        if (board.players >= 4) {
+          debugLogs.push(
+            `Tableau TAB : ${board.players}/12 joueurs avec objets (décalage ${board.dy >= 0 ? '+' : ''}${board.dy}) ${
+              scoreboardOpen ? 'ouvert' : 'non'
+            } : ${board.corners.join(' ')}`
+          );
+        }
+      }
+
       // 4. NON-BLOCKING TOP BAR OCR: match clock and team souls, every few seconds while the top bar is visible
       const frameAllySlots = allyHeroesBySlot.map((id, i) => (allyDead[i] || allyCritical[i] ? null : id));
       const frameEnemySlots = enemyHeroesBySlot.map((id, i) => (enemyDead[i] || enemyCritical[i] ? null : id));
@@ -2240,6 +2257,7 @@ export async function analyzeDeadlockScreen(
         lockedSlotsCount,
         hudVisible: isDeadlockTopBarVisible,
         shopOpen: isShopOpen,
+        scoreboardOpen,
         inventorySlots: slotReadings,
         highlightedHeroId,
         abilityHeroId: abilityDetectedHeroId,

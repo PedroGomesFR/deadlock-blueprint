@@ -627,10 +627,9 @@ function reportImages(dir) {
   const imagesDir = path.join(dir, 'images');
   if (!fs.existsSync(imagesDir)) return [];
   const names = fs.readdirSync(imagesDir).sort().reverse(); // newest first
-  // Full frames (1 per minute) first: they show everything; then the most recent HUD crops
-  return [...names.filter((n) => n.startsWith('full_')), ...names.filter((n) => !n.startsWith('full_'))].map((n) =>
-    path.join(imagesDir, n)
-  );
+  // Full frames (1 per minute) and scoreboard frames first: they show everything; then the most recent HUD crops
+  const isFull = (n) => n.startsWith('full_') || n.startsWith('tab_');
+  return [...names.filter(isFull), ...names.filter((n) => !isFull(n))].map((n) => path.join(imagesDir, n));
 }
 
 ipcMain.handle('create-problem-report', (_event, payload) => {

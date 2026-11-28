@@ -38,6 +38,7 @@ export interface ReplayJob {
 export interface ReplaySummary {
   frame: string;
   mode: 'hud' | 'shop' | 'other';
+  scoreboard: boolean; // scoreboard (TAB) open
   highlighted: string | null;
   abilityHero: string | null;
   mySlot: number;
@@ -65,6 +66,7 @@ function summarize(d: VisionDetectionResult): ReplaySummary {
   return {
     frame: `${d.frameWidth}x${d.frameHeight}`,
     mode: d.shopOpen ? 'shop' : d.hudVisible ? 'hud' : 'other',
+    scoreboard: Boolean(d.scoreboardOpen),
     highlighted: d.highlightedHeroId ?? null,
     abilityHero: d.abilityHeroId ?? null,
     mySlot: d.mySlotIndex ?? -1,

@@ -191,6 +191,9 @@ export const MESSAGES_EN: Messages = {
   'now.phaseLaneTitle': 'Until 10:00: everyone in their lane, lane counters and lane orders',
   'now.phaseTeam': '⚔ Teamfights',
   'now.phaseTeamTitle': 'After 10:00 there are no lanes: every enemy is judged the same, team orders',
+  'scoreboard.reminder': 'Hold TAB 2 s',
+  'scoreboard.reminderTitle':
+    'The enemies’ items only show on the scoreboard: hold TAB for 2 seconds so the app can see them (reminder every 3 min)',
   'now.midBossTaken': 'Mid Boss taken',
   'now.midBossTakenTitle':
     "The app can't see the Mid Boss: click when a team kills it, it counts its respawn (7, then 6, then 5 min)",
