@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **The weekly data update gave up on a busy API** (2026-11-16): it now waits as long as the API asks (`Retry-After`, or the end of the rate-limit window) before trying again.
+
 ## [2.1.4] — 2026-11-06
 
 ### Fixed

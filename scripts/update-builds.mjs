@@ -169,13 +169,37 @@ function statLines(it) {
 }
 
 let lastAnalyticsCall = 0;
+// Megabytes the analytics queries read (X-CH-Read-Compressed-Bytes): deadlock-api.com charges them against a budget of
+// 26,000 MB per minute and 65,000 MB per hour per IP. A whole update reads more than an hour's budget since the phase
+// statistics (44 more requests, ~250 MB each, November 2026): it then waits for the budget to come back.
+let analyticsMb = 0;
+const MAX_RETRY_WAIT_S = 65 * 60;
+// Total wait for the rate-limit budget over a whole run (the job then fails instead of hanging)
+const MAX_RATE_LIMIT_WAIT_S = 90 * 60;
+let rateLimitWaitS = 0;
+
+/**
+ * How long to wait before retrying: the API's `Retry-After` (a 504 fails again at once for a few minutes, a busy
+ * queue answers 503), or the end of the rate-limit window when the budget is spent (429, `RateLimit-Reset`).
+ * The update failed on 2026-11-16 retrying a 504 after 3 to 12 s, while it kept failing for minutes.
+ */
+function retryDelayS(res, attempt) {
+  const retryAfter = Number(res.headers.get('retry-after'));
+  const reset = Number(res.headers.get('ratelimit-reset'));
+  let seconds = res.status === 429 ? 15 : 3 * attempt;
+  if (Number.isFinite(retryAfter) && retryAfter > 0) seconds = retryAfter;
+  else if (res.status === 429 && res.headers.get('ratelimit-remaining') === '0' && reset > 0) seconds = reset;
+  return Math.min(seconds, MAX_RETRY_WAIT_S) + 1;
+}
 
 async function fetchJson(urlPath, params = {}, { analytics = false } = {}) {
   const url = new URL(urlPath, API);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
-  for (let attempt = 1; attempt <= 5; attempt++) {
+  // A spent budget (429) is not a failed attempt: it frees up bit by bit as the costs of the last hour leave the
+  // window, the API asking to retry every 1-2 min. Only the run's total wait for it is capped.
+  for (let attempt = 1; attempt <= 5; ) {
     if (analytics) {
       const wait = lastAnalyticsCall + ANALYTICS_DELAY_MS - Date.now();
       if (wait > 0) await sleep(wait);
@@ -186,15 +210,25 @@ async function fetchJson(urlPath, params = {}, { analytics = false } = {}) {
       res = await fetch(url, { headers: { Accept: 'application/json' } });
     } catch (err) {
       if (attempt === 5) throw new Error(`Réseau indisponible pour ${url} : ${err.message}`);
-      await sleep(2000 * attempt);
+      await sleep(2000 * attempt++);
       continue;
     }
     if (res.status === 429 || res.status >= 500) {
-      if (attempt === 5) throw new Error(`HTTP ${res.status} pour ${url}`);
-      await sleep(res.status === 429 ? 15000 : 3000 * attempt);
+      const seconds = retryDelayS(res, attempt);
+      if (res.status === 429 && rateLimitWaitS + seconds <= MAX_RATE_LIMIT_WAIT_S) {
+        if (rateLimitWaitS === 0 || seconds > 60) console.log(`  ⏳ Quota de l'API atteint : nouvel essai dans ${Math.ceil(seconds / 60)} min…`);
+        rateLimitWaitS += seconds;
+        await sleep(seconds * 1000);
+        continue;
+      }
+      if (attempt === 5 || res.status === 429) throw new Error(`HTTP ${res.status} pour ${url}`);
+      if (seconds > 60) console.log(`  ⏳ HTTP ${res.status} : nouvel essai dans ${Math.ceil(seconds / 60)} min…`);
+      attempt++;
+      await sleep(seconds * 1000);
       continue;
     }
     if (!res.ok) throw new Error(`HTTP ${res.status} pour ${url}`);
+    analyticsMb += Number(res.headers.get('x-ch-read-compressed-bytes') || 0) / 1e6;
     return res.json();
   }
   throw new Error(`Échec : ${url}`);
@@ -778,6 +812,7 @@ async function main() {
     );
   }
 
+  console.log(`  ${fmtInt(Math.round(analyticsMb))} Mo lus par l'API jusqu'ici.`);
   console.log(`▶ Matchups, duos de lane et objets contre chaque héros (${BADGE_LABELS[MATCHUP_BADGE]}, ~1 min)…`);
   const pairs = await addPairStats(heroes, catalog, minUnix);
   console.log(`  ${pairs.lanePairs} paires en lane, ${pairs.duoPairs} duos, objets contre l'ennemi pour ${pairs.counterPairs} paires.`);
@@ -802,6 +837,7 @@ async function main() {
 
   console.log('');
   console.log(`✔ ${Object.keys(heroes).length} héros mis à jour en ${Math.round((Date.now() - t0) / 1000)} s.`);
+  console.log(`  ${fmtInt(Math.round(analyticsMb))} Mo lus par l'API (quota : 65 000 Mo par heure).`);
   if (unmappedHeroes.length > 0) {
     console.log(`  Héros absents de HEROES_DB (builds générés mais non affichés) : ${unmappedHeroes.join(', ')}`);
   }
