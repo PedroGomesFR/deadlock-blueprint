@@ -31,12 +31,20 @@ export const SWAP_MIN_PICK_RATE = 0.05;
 export const MAX_SWAPS_PER_MATCH = 3;
 /** The "where your build is heading" line: the plan's next big items */
 export const MAX_HEADING = 4;
+/** A plan item this bad against the enemy team (sum of its effects against the enemies: 2 points) is swapped... */
+export const COMP_MAX_SCORE = -0.02;
+/** ...a key core item only this bad (4 points) */
+export const COMP_KEY_CORE_MAX_SCORE = -0.04;
+/** ...for an item of its shop category and tier that suits the team at least 3 points better */
+export const COMP_SWAP_MIN_GAIN = 0.03;
 
 export interface PlanSwap {
   fromId: string;
   toId: string;
   phase: GamePhase;
-  gain: number; // win-rate points over the replaced item in that phase (0.099 = 9.9)
+  gain: number; // win-rate points over the replaced item (0.099 = 9.9)
+  /** Why: bought too late ('late', the default for swaps saved before 'enemies' existed), or the enemy team */
+  why?: 'late' | 'enemies';
 }
 
 export interface PlanDeparture {
@@ -62,6 +70,11 @@ export interface PlannerEvidence {
   stat: (itemId: string) => { pickRate: number; buyTimeS: number } | undefined;
   /** The items the hero's players buy (getHeroStatItemIds): the replacement candidates */
   candidates: string[];
+  /**
+   * How much an item suits the enemy team: the sum of its effects against each enemy for the hero (compScore of
+   * matchupStats.ts). Absent until enough enemies are known (the app passes it from 4 voted enemies).
+   */
+  compScore?: (itemId: string) => number;
 }
 
 export interface PlannerInput {
@@ -155,6 +168,36 @@ export function planBuild(input: PlannerInput): BuildPlan {
       swaps.push({ fromId: itemId, toId: replacement.toId, phase, gain: replacement.gain });
     } else {
       demoted.push({ itemId, phase, lift });
+    }
+  }
+
+  // Departures for the enemy team: an item that suits it badly gives way to one of its shop category and tier (the
+  // build keeps its pace: no 6,400-soul item at 5 min) that suits it at least 3 points better
+  const compScore = evidence.compScore;
+  if (compScore) {
+    const demotedIds = new Set(demoted.map((d) => d.itemId));
+    for (const itemId of planIds()) {
+      if (swaps.length >= MAX_SWAPS_PER_MATCH) break;
+      if (owned.has(itemId) || sold.has(itemId) || itemId === input.lockedItemId || calledFor.has(itemId)) continue;
+      if (demotedIds.has(itemId) || swaps.some((swap) => swap.toId === itemId)) continue;
+      if (planIds().some((other) => other !== itemId && !owned.has(other) && getComponentIds(other).has(itemId))) continue;
+      const item = ITEMS_DB[itemId];
+      const own = compScore(itemId);
+      const isKeyCore = (evidence.stat(itemId)?.pickRate ?? 0) >= KEY_CORE_PICK_RATE;
+      if (!item || own > (isKeyCore ? COMP_KEY_CORE_MAX_SCORE : COMP_MAX_SCORE)) continue;
+      const inPlan = new Set(planIds());
+      let best: { toId: string; score: number } | undefined;
+      for (const candidateId of evidence.candidates) {
+        const candidate = ITEMS_DB[candidateId];
+        if (!candidate || candidate.category !== item.category || candidate.tier !== item.tier) continue;
+        if (inPlan.has(candidateId) || owned.has(candidateId) || sold.has(candidateId)) continue;
+        if ((evidence.stat(candidateId)?.pickRate ?? 0) < SWAP_MIN_PICK_RATE) continue;
+        const score = compScore(candidateId);
+        if (score - own >= COMP_SWAP_MIN_GAIN && (!best || score > best.score)) best = { toId: candidateId, score };
+      }
+      if (!best) continue;
+      replace(itemId, best.toId);
+      swaps.push({ fromId: itemId, toId: best.toId, phase, gain: best.score - own, why: 'enemies' });
     }
   }
 

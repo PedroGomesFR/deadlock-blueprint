@@ -7,7 +7,9 @@ import {
   type MatchupStance,
   type MatchupStat,
   getCounterItemStats,
+  getEnemyItemLift,
   getLaneDuoStat,
+  hasEnemyItemData,
   getMatchupStat,
   isExtreme,
   laneOutlookOf,
@@ -2655,6 +2657,11 @@ export interface TacticalRecommendation {
 
 type Urgency = TacticalRecommendation['priorityItems'][number]['urgency'];
 
+/** A tag counter my hero's players buy in this share of games is judged on the numbers against the enemy... */
+const TAG_COUNTER_MIN_PICK = 0.05;
+/** ...and kept only with an effect of at least 1 point */
+const TAG_COUNTER_MIN_LIFT = 0.01;
+
 /** Texts of the counter engine. Item names in the rules are the English ones in French and English (as in the shop search), the official Italian ones in Italian. */
 const TACTICAL_TEXT = {
   fr: {
@@ -2906,40 +2913,50 @@ export function generateTacticalPlan(
       });
     }
 
+    // The numbers decide when they exist: a counter from the enemy's tags that my hero's players buy, with no effect
+    // of 1 point or more against this enemy (enemyItemLifts, matchupStats.ts), is left out. Healbane against Lady
+    // Geist, the "healer" tag's first answer, did +0.3 points across all heroes (Oracle+, 30 days); regeneration items
+    // +3 to +4. The tags stay for the items the numbers do not cover (rarely bought, older data file).
+    const addTagCounter = (itemId: string, score: number, reason: string, urgency: Urgency) => {
+      const bought = (getHeroItemStat(myHero.id, itemId)?.pickRate ?? 0) >= TAG_COUNTER_MIN_PICK;
+      const lift = getEnemyItemLift(myHero.id, enemy.id, itemId);
+      if (bought && hasEnemyItemData(myHero.id, enemy.id) && (lift ?? 0) < TAG_COUNTER_MIN_LIFT) return;
+      addItemRecommendation(itemId, score, reason, urgency);
+    };
     if (enemy.threatTags.includes('cc_catch')) {
       if (isInMyLane) {
-        addItemRecommendation('reactive_barrier', 30, `[LANE] ${text.blocksCc(name)}`, 'Critique (En Face / Lane)');
+        addTagCounter('reactive_barrier', 30, `[LANE] ${text.blocksCc(name)}`, 'Critique (En Face / Lane)');
       }
-      addItemRecommendation('debuff_remover', Math.round(24 * weight), `${prefix}${text.purges(name)}`, defaultUrgency);
-      addItemRecommendation('unstoppable', Math.round(18 * weight), `${prefix}${text.ccImmunity(name)}`, 'Moyenne (Late Game)');
+      addTagCounter('debuff_remover', Math.round(24 * weight), `${prefix}${text.purges(name)}`, defaultUrgency);
+      addTagCounter('unstoppable', Math.round(18 * weight), `${prefix}${text.ccImmunity(name)}`, 'Moyenne (Late Game)');
     }
     if (enemy.threatTags.includes('healer')) {
-      addItemRecommendation('healbane', Math.round(28 * weight), `${prefix}${text.antiHeal(name)}`, defaultUrgency);
-      addItemRecommendation('toxic_bullets', Math.round(24 * weight), `${prefix}${text.toxic(name)}`, 'Haute (Teamfight / Mid)');
-      addItemRecommendation('decay', Math.round(20 * weight), `${prefix}${text.decay(name)}`, defaultUrgency);
+      addTagCounter('healbane', Math.round(28 * weight), `${prefix}${text.antiHeal(name)}`, defaultUrgency);
+      addTagCounter('toxic_bullets', Math.round(24 * weight), `${prefix}${text.toxic(name)}`, 'Haute (Teamfight / Mid)');
+      addTagCounter('decay', Math.round(20 * weight), `${prefix}${text.decay(name)}`, defaultUrgency);
     }
     if (enemy.threatTags.includes('flier_mobility')) {
-      addItemRecommendation('knockdown', Math.round(28 * weight), `${prefix}${text.knockdown(name)}`, 'Haute (Teamfight / Mid)');
-      addItemRecommendation('slowing_hex', Math.round(26 * weight), `${prefix}${text.hex(name)}`, defaultUrgency);
+      addTagCounter('knockdown', Math.round(28 * weight), `${prefix}${text.knockdown(name)}`, 'Haute (Teamfight / Mid)');
+      addTagCounter('slowing_hex', Math.round(26 * weight), `${prefix}${text.hex(name)}`, defaultUrgency);
     }
     if (enemy.threatTags.includes('spirit_burst') || enemy.threatTags.includes('sniper_poke')) {
       if (isInMyLane) {
-        addItemRecommendation('spirit_shielding', 26, `[LANE] ${text.spiritShield(name)}`, 'Critique (En Face / Lane)');
+        addTagCounter('spirit_shielding', 26, `[LANE] ${text.spiritShield(name)}`, 'Critique (En Face / Lane)');
       } else {
-        addItemRecommendation('spirit_resilience', 18, `[TEAM] ${text.spiritResist(name)}`, 'Haute (Teamfight / Mid)');
+        addTagCounter('spirit_resilience', 18, `[TEAM] ${text.spiritResist(name)}`, 'Haute (Teamfight / Mid)');
       }
     }
     if (enemy.threatTags.includes('bullet_hose')) {
       if (isInMyLane) {
-        addItemRecommendation('weapon_shielding', 22, `[LANE] ${text.bulletShield(name)}`, 'Critique (En Face / Lane)');
+        addTagCounter('weapon_shielding', 22, `[LANE] ${text.bulletShield(name)}`, 'Critique (En Face / Lane)');
       }
-      addItemRecommendation('metal_skin', Math.round(26 * weight), `${prefix}${text.metalSkin(name)}`, 'Haute (Teamfight / Mid)');
-      addItemRecommendation('return_fire', Math.round(24 * weight), `${prefix}${text.returnFire(name)}`, defaultUrgency);
-      addItemRecommendation('suppressor', Math.round(20 * weight), `${prefix}${text.suppressor(name)}`, defaultUrgency);
+      addTagCounter('metal_skin', Math.round(26 * weight), `${prefix}${text.metalSkin(name)}`, 'Haute (Teamfight / Mid)');
+      addTagCounter('return_fire', Math.round(24 * weight), `${prefix}${text.returnFire(name)}`, defaultUrgency);
+      addTagCounter('suppressor', Math.round(20 * weight), `${prefix}${text.suppressor(name)}`, defaultUrgency);
     }
     if (enemy.threatTags.includes('close_assassin')) {
-      addItemRecommendation('ethereal_shift', Math.round(24 * weight), `${prefix}${text.etherealShift(name)}`, 'Haute (Teamfight / Mid)');
-      addItemRecommendation('superior_stamina', Math.round(20 * weight), `${prefix}${text.superiorStamina(name)}`, 'Haute (Teamfight / Mid)');
+      addTagCounter('ethereal_shift', Math.round(24 * weight), `${prefix}${text.etherealShift(name)}`, 'Haute (Teamfight / Mid)');
+      addTagCounter('superior_stamina', Math.round(20 * weight), `${prefix}${text.superiorStamina(name)}`, 'Haute (Teamfight / Mid)');
     }
   };
 

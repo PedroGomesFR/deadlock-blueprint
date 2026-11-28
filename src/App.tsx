@@ -41,6 +41,7 @@ import {
   rankLabel,
 } from './data/deadlockData';
 import { getItemPhaseStat, phaseAt } from './data/itemPhaseStats';
+import { compScore as teamFit } from './data/matchupStats';
 import { getDataInfo } from './data/dataSource';
 import { analyzeDeadlockScreen, VisionDetectionResult } from './services/visionScanner';
 import { LANE_BY_PAIR, MatchSnapshot, MatchTracker, MatchUpdate, TeamBoard, clockAt } from './services/matchTracker';
@@ -561,6 +562,8 @@ export function App() {
     ],
     [tacticalPlan.priorityItems, tacticalPlan.matchupAlerts]
   );
+  // The enemy team, once enough of it is known: the planner swaps items that suit it badly (from 4 voted enemies)
+  const enemyIds = useMemo(() => [...new Set([...laneEnemyIds, ...teamEnemyIds])], [laneEnemyIds, teamEnemyIds]);
   const plan = useMemo(
     () =>
       planBuild({
@@ -575,9 +578,10 @@ export function App() {
           phaseStat: (itemId, phase) => getItemPhaseStat(myHeroId, itemId, phase),
           stat: (itemId) => getHeroItemStat(myHeroId, itemId),
           candidates: getHeroStatItemIds(myHeroId),
+          compScore: enemyIds.length >= 4 ? (itemId) => teamFit(myHeroId, enemyIds, itemId) : undefined,
         },
       }),
-    [activeBuild, planPhase, ownedItems, soldItems, lockedItemId, enemyCounters, planSwaps, myHeroId]
+    [activeBuild, planPhase, ownedItems, soldItems, lockedItemId, enemyCounters, planSwaps, myHeroId, enemyIds]
   );
   // A new swap is kept for the match (dl_planSwaps), written only when it changes
   useEffect(() => {

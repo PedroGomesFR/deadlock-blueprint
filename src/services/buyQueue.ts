@@ -326,7 +326,8 @@ export function applyPlan(
     const swap = swapOf.get(entry.item.id);
     if (!swap || entry.role) return entry;
     const from = (items[swap.fromId]?.name ?? swap.fromId).split('(')[0].trim();
-    return { ...entry, reason: t('reason.planSwap', from, swap.gain, swap.phase) };
+    const reason = swap.why === 'enemies' ? t('reason.compSwap', from, swap.gain) : t('reason.planSwap', from, swap.gain, swap.phase);
+    return { ...entry, reason };
   });
   const kept = explained.filter((entry) => !liftOf.has(entry.item.id) || entry.role || entry.extra);
   const demoted = explained

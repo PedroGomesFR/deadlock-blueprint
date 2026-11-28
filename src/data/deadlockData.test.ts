@@ -4,6 +4,7 @@ import { HEROES_DB, ITEMS_DB, generateTacticalPlan, getHeroImbueTarget, getHeroe
 import { EN_HEROES } from './deadlockData.en';
 import { IT_HEROES } from './deadlockData.it';
 import { getMetaData } from './dataSource';
+import { getEnemyItemLift } from './matchupStats';
 import { MESSAGES_EN } from '../i18n/en';
 import { MESSAGES_FR } from '../i18n/fr';
 import { MESSAGES_IT } from '../i18n/it';
@@ -106,8 +107,12 @@ describe('counter engine with the matchup statistics', () => {
         expect(c.reason, `${a.enemyId}: ${c.reason}`).toContain(a.enemyName);
       }
     }
-    // Ivy heals: anti-heal among her counters
-    expect(p.matchupAlerts.find((a) => a.enemyId === 'ivy')!.counters.map((c) => c.item.id)).toContain('healbane');
+    // Ivy heals ("healer" tag: Healbane), but the numbers against her win over the tag (enemyItemLifts): Healbane
+    // is among her counters only when it does 1 point or more for Infernus against her (it did ~0 in November 2026)
+    const ivyCounters = p.matchupAlerts.find((a) => a.enemyId === 'ivy')!.counters.map((c) => c.item.id);
+    const lift = getEnemyItemLift('infernus', 'ivy', 'healbane');
+    if (lift === undefined) expect(ivyCounters).toContain('healbane');
+    else if (lift < 0.01) expect(ivyCounters).not.toContain('healbane');
   });
 });
 

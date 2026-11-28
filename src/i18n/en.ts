@@ -104,6 +104,7 @@ export const MESSAGES_EN: Messages = {
   'reason.lateBuy': (points) => `Too late for it now: −${(points * 100).toFixed(1)} pts at equal souls`,
   'reason.planSwap': (from, points, phase) =>
     `Replaces ${from}: +${(points * 100).toFixed(1)} pts bought ${['before 9 min', 'at 9-20 min', 'at 20-30 min', 'after 30 min'][phase]}, at equal souls`,
+  'reason.compSwap': (from, points) => `Replaces ${from}: +${(points * 100).toFixed(1)} pts against this enemy team`,
   'why.meta': (pick, rank, hero) => `Bought in ${pick} of ${rank} ${hero} games`,
   'why.winRate': (wr) => `${wr} win rate with it`,
   'why.phaseWinRate': (wr, phase) =>

@@ -139,6 +139,34 @@ describe('planBuild: late-buy departures', () => {
   });
 });
 
+describe('planBuild: the enemy team', () => {
+  // Sum of each item's effects against the enemies; Titanic Magazine is needed by nothing in this build variant
+  const COMP: Record<string, number> = { swift_striker: -0.025, titanic_magazine: -0.05, soul_shredder_bullets: 0.02, slowing_hex: 0.0 };
+  const teamInput = (over: Partial<PlannerInput> = {}) => {
+    const base = input({ phase: 0, ...over });
+    return { ...base, evidence: { ...base.evidence, compScore: (id: string) => COMP[id] ?? 0, candidates: [...base.evidence.candidates, 'soul_shredder_bullets'] } };
+  };
+  STATS.soul_shredder_bullets = [0.12, 650];
+
+  it('swaps an item that suits the enemy team badly for one of its category and tier that suits it better', () => {
+    // Titanic Magazine (weapon T2, key core, -5.0) → Soul Shredder Bullets (weapon T2, +2.0): +7.0 points
+    const plan = planBuild(teamInput());
+    expect(plan.swaps[0]).toMatchObject({ fromId: 'titanic_magazine', toId: 'soul_shredder_bullets', why: 'enemies' });
+    expect(plan.swaps[0].gain).toBeCloseTo(0.07);
+  });
+
+  it('needs a bigger gap for a key core item, and never takes a Tier IV for a Tier II', () => {
+    // Swift Striker (key core, -2.5) is above the key core limit (-4.0); Silencer (T4) is never a candidate for a T2
+    const plan = planBuild(teamInput({ ownedItems: ['titanic_magazine'] }));
+    expect(plan.swaps).toEqual([]);
+  });
+
+  it('makes no team swap without the enemies (compScore absent) or for an item an enemy calls for', () => {
+    expect(planBuild(input({ phase: 0 })).swaps).toEqual([]);
+    expect(planBuild(teamInput({ enemyCounters: ['titanic_magazine'] })).swaps).toEqual([]);
+  });
+});
+
 describe('planBuild: heading', () => {
   it('heads for the next big items of the plan, swaps included, not owned, in usual buy order', () => {
     const plan = planBuild(input({ ownedItems: ['superior_duration'] }));

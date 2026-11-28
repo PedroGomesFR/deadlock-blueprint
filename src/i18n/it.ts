@@ -104,6 +104,8 @@ export const MESSAGES_IT: Messages = {
   'reason.lateBuy': (points) => `Ormai tardi: −${(points * 100).toFixed(1).replace('.', ',')} punti a parità di anime`,
   'reason.planSwap': (from, points, phase) =>
     `Sostituisce ${from}: +${(points * 100).toFixed(1).replace('.', ',')} punti se comprato ${['prima dei 9 min', 'tra 9 e 20 min', 'tra 20 e 30 min', 'dopo i 30 min'][phase]}, a parità di anime`,
+  'reason.compSwap': (from, points) =>
+    `Sostituisce ${from}: +${(points * 100).toFixed(1).replace('.', ',')} punti contro questa squadra nemica`,
   'why.meta': (pick, rank, hero) => `Comprato nel ${pick} delle partite ${rank} con ${hero}`,
   'why.winRate': (wr) => `${wr} di vittorie quando viene comprato`,
   'why.phaseWinRate': (wr, phase) =>
