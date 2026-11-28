@@ -99,8 +99,11 @@ export const MESSAGES_EN: Messages = {
   'reason.midCore': 'Mid-game core',
   'reason.lateCore': 'Late-game core',
   'reason.lateExtra': 'Late game: after the build',
+  'reason.lateBuy': (points) => `Too late for it now: −${(points * 100).toFixed(1)} pts at equal souls`,
   'why.meta': (pick, rank, hero) => `Bought in ${pick} of ${rank} ${hero} games`,
   'why.winRate': (wr) => `${wr} win rate with it`,
+  'why.phaseWinRate': (wr, phase) =>
+    `${wr} win rate when bought ${['before 9 min', 'at 9-20 min', 'at 20-30 min', 'after 30 min'][phase]}, at equal souls`,
   'why.buyTime': (time) => `usually bought around ${time}`,
   'invest.label': (souls) => `Investment spikes: ${souls} souls per category, one at a time`,
   'invest.allDone': (souls) => `All three ${souls} investment spikes reached`,

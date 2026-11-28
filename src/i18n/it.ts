@@ -99,8 +99,11 @@ export const MESSAGES_IT: Messages = {
   'reason.midCore': 'Core di metà partita',
   'reason.lateCore': 'Core di fine partita',
   'reason.lateExtra': 'Fine partita: dopo la build',
+  'reason.lateBuy': (points) => `Ormai tardi: −${(points * 100).toFixed(1).replace('.', ',')} punti a parità di anime`,
   'why.meta': (pick, rank, hero) => `Comprato nel ${pick} delle partite ${rank} con ${hero}`,
   'why.winRate': (wr) => `${wr} di vittorie quando viene comprato`,
+  'why.phaseWinRate': (wr, phase) =>
+    `${wr} di vittorie se comprato ${['prima dei 9 min', 'tra 9 e 20 min', 'tra 20 e 30 min', 'dopo i 30 min'][phase]}, a parità di anime`,
   'why.buyTime': (time) => `comprato di solito verso ${time}`,
   'invest.label': (souls) => `Soglie d'investimento: ${souls} anime per categoria, una alla volta`,
   'invest.allDone': (souls) => `Tutte e tre le soglie da ${souls} raggiunte`,

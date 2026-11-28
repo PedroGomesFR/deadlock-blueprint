@@ -8,10 +8,13 @@
  * 4. a spike item (up to 2 min early, only while the spike is worth it),
  * 5. the other build items, by usual buy time,
  * 6. a team counter, once the first spike is done,
- * 7. once the build runs out: its situational items and the hero's usual late items (Tier 3-4), most picked first.
+ * 7. once the build runs out: its situational items and the hero's usual late items (Tier 3-4), the ones that win most
+ *    in the current phase at equal souls first (itemPhaseStats.ts), otherwise the most picked,
+ * 8. a build item bought too late: players who buy it in a later phase than usual win clearly less with it.
  */
 import type { DeadlockItem, HeroBuildArchetype, TacticalRecommendation } from '../data/deadlockData';
 import type { LaneOutlook } from '../data/matchupStats';
+import { GamePhase, phaseAt } from '../data/itemPhaseStats';
 import type { Translate } from '../i18n';
 import { KEY_CORE_PICK_RATE, SPIKES, InvestmentProgress, sellKeepsSpikes, spikeBadge, totalInvested } from './investments';
 import {
@@ -22,6 +25,7 @@ import {
   dropAnsweredCounters,
   effectiveOwnedSet,
   getBuildItemIds,
+  getComponentIds,
   getNextPurchases,
   getPurchaseCounters,
   getSlotPlans,
@@ -55,7 +59,11 @@ export interface BuyQueueInput extends InventoryView {
   soldItems?: string[];
   /** Late items beyond the build, best first (getHeroLateItems): the queue goes on with them once the build runs out */
   lateItems?: string[];
+  /** The hero's win rate with an item bought in a game phase, at equal souls (getItemPhaseStat), when known */
+  phaseStat?: PhaseStatLookup;
 }
+
+export type PhaseStatLookup = (itemId: string, phase: GamePhase) => { lift: number; games: number } | undefined;
 
 export interface BuyQueue {
   /** What to buy, best first (before the locked #1) */
@@ -78,12 +86,15 @@ export function computeBuyQueue(input: BuyQueueInput): BuyQueue {
     laneOver: input.laneOver,
   };
   const counters = getPurchaseCounters(priorityItems, counterContext);
+  const nowS = input.clockS ?? estimateClockS(totalInvested(ownedItems));
+  const phase = phaseAt(nowS);
+  // The late items are bought after 15 min: judged in the 20-30 min phase at least
+  const latePhase = Math.max(phase, 2) as GamePhase;
   const order = [
     ...buildPurchaseOrder(build, priorityItems, input.items, input.t, counterContext),
-    ...lateGameEntries(build, input.lateItems ?? [], input.items, input.t, stat),
+    ...lateGameEntries(build, input.lateItems ?? [], input.items, input.t, stat, (id) => input.phaseStat?.(id, latePhase)?.lift),
   ];
 
-  const nowS = input.clockS ?? estimateClockS(totalInvested(ownedItems));
   const firstSpikeDone = investment.categories.some((c) => c.done);
   const sold = effectiveOwnedSet(input.soldItems ?? []);
   const remaining = getNextPurchases(order, ownedItems, inventoryStatus, sellCandidates, (id) => stat(id)?.buyTimeS).filter(
@@ -102,8 +113,11 @@ export function computeBuyQueue(input: BuyQueueInput): BuyQueue {
     const plan = getSpikeSafeSlotPlans(queue.slice(0, 6), input).get(itemId);
     return plan?.kind === 'sell' ? plan.itemId : undefined;
   };
+  const timely = input.phaseStat
+    ? demoteLateBuys(placed, { phase, buyTimeS, isKeyCore, phaseStat: input.phaseStat, t: input.t })
+    : placed;
   return {
-    queue: nudgeTowardKeySpike(placed, investedItems, investment, { buyTimeS, isKeyCore, soldFor }),
+    queue: nudgeTowardKeySpike(timely, investedItems, investment, { buyTimeS, isKeyCore, soldFor }),
     counters,
   };
 }
@@ -122,24 +136,30 @@ export function getSpikeSafeSlotPlans(shown: QueueEntry[], inventory: InventoryV
 // ---- The steps of the pipeline above ----
 
 /**
- * The late items beyond the build (`extra`): its situational items and the hero's usual late items, Tier 3-4, most
- * picked first (a situational item no stat knows of last). The build itself stops at 18 items, one Tier 4 for most
- * heroes: the queue was empty at a median 40,000 souls spent (264 simulated games).
+ * The late items beyond the build (`extra`): its situational items and the hero's usual late items, Tier 3-4. With
+ * `phaseLift` (the item's win rate in the current phase at equal souls, minus the phase's usual one), the ones that
+ * win most first, then the ones without enough games in that phase, most picked first; without it, most picked first
+ * (a situational item no stat knows of last). The build itself stops at 18 items, one Tier 4 for most heroes: the
+ * queue was empty at a median 40,000 souls spent (264 simulated games). The most picked late items are often the
+ * defensive ones (Rat King, 20-30 min: Juggernaut, Escalating Resilience, Plated Armor all 2.5-3.6 points below the
+ * phase's usual item), which the counters bring in when an enemy calls for them.
  */
 export function lateGameEntries(
   build: HeroBuildArchetype,
   lateItems: string[],
   items: Record<string, DeadlockItem>,
   t: Translate,
-  stat: BuyQueueInput['stat']
+  stat: BuyQueueInput['stat'],
+  phaseLift: (itemId: string) => number | undefined = () => undefined
 ): QueueEntry[] {
   const inBuild = new Set(getBuildItemIds(build));
   const ids = [...new Set([...build.phases.situational, ...lateItems])].filter(
     (id) => !inBuild.has(id) && (items[id]?.tier ?? 0) >= 3
   );
   const pickRate = (id: string) => stat(id)?.pickRate ?? -1;
+  const lift = (id: string) => phaseLift(id) ?? -Infinity;
   return ids
-    .sort((a, b) => pickRate(b) - pickRate(a))
+    .sort((a, b) => lift(b) - lift(a) || pickRate(b) - pickRate(a))
     .map((id) => ({
       item: items[id],
       reason: t('reason.lateExtra'),
@@ -286,4 +306,44 @@ export function nudgeTowardKeySpike(
     if (hasBadge(nudged)) return nudged;
   }
   return queue;
+}
+
+/** A build item bought this much worse than the phase's usual item, at equal souls, is too late (2 win-rate points) */
+export const LATE_BUY_MAX_LIFT = -0.02;
+/** ...measured on at least this many games of the hero bought in that phase */
+export const LATE_BUY_MIN_GAMES = 300;
+
+export interface LateBuyContext {
+  /** The current game phase (phaseAt of the clock, read or estimated) */
+  phase: GamePhase;
+  buyTimeS: (itemId: string) => number | undefined;
+  isKeyCore: (itemId: string) => boolean;
+  phaseStat: PhaseStatLookup;
+  t: Translate;
+}
+
+/**
+ * Build items still unbought in a later phase than players usually buy them, that players who buy them that late
+ * win clearly less with (at equal souls), go to the end of the queue: bought when nothing better is left. Measured on
+ * 6 heroes (Oracle+, 30 days): Haze's Slowing Hex 1.6 points below the usual item at 9-20 min, 5.4 at 20-30 min;
+ * Mina's Quicksilver Reload 0.5 at 0-9 min, 10.9 at 9-20 min. Never a key core item, a counter, a late item beyond
+ * the build, nor a component of another item still in the queue (its upgrade needs it).
+ */
+export function demoteLateBuys(queue: QueueEntry[], ctx: LateBuyContext): QueueEntry[] {
+  const components = new Set(queue.flatMap((entry) => [...getComponentIds(entry.item.id)]));
+  const late = new Map<QueueEntry, number>();
+  for (const entry of queue) {
+    const id = entry.item.id;
+    const usual = ctx.buyTimeS(id);
+    if (entry.role || entry.extra || usual === undefined || phaseAt(usual) >= ctx.phase) continue;
+    if (ctx.isKeyCore(id) || components.has(id)) continue;
+    const stat = ctx.phaseStat(id, ctx.phase);
+    if (stat && stat.games >= LATE_BUY_MIN_GAMES && stat.lift <= LATE_BUY_MAX_LIFT) late.set(entry, stat.lift);
+  }
+  if (late.size === 0) return queue;
+  const demoted = [...late].map(([entry, lift]) => ({
+    ...entry,
+    reason: ctx.t('reason.lateBuy', -lift),
+  }));
+  return [...queue.filter((entry) => !late.has(entry)), ...demoted];
 }

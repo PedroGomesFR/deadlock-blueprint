@@ -107,9 +107,12 @@ export const MESSAGES_FR = {
   'reason.midCore': 'Core Mid Game',
   'reason.lateCore': 'Core Fin de Partie',
   'reason.lateExtra': 'Fin de partie : après le build',
+  'reason.lateBuy': (points: number) => `Trop tard pour lui : −${(points * 100).toFixed(1).replace('.', ',')} pts à âmes égales`,
   'why.meta': (pick: string, rank: string, hero: string) =>
     `Acheté dans ${pick} des parties ${rank} ${/^[aeiou]/i.test(hero) ? 'd’' : 'de '}${hero}`,
   'why.winRate': (wr: string) => `${wr} de victoires quand il est acheté`,
+  'why.phaseWinRate': (wr: string, phase: number) =>
+    `${wr} de victoires acheté ${['avant 9 min', 'entre 9 et 20 min', 'entre 20 et 30 min', 'après 30 min'][phase]}, à âmes égales`,
   'why.buyTime': (time: string) => `acheté vers ${time} en moyenne`,
   'invest.label': (souls: string) => `Paliers d'investissement : ${souls} Âmes par catégorie, une à la fois`,
   'invest.allDone': (souls: string) => `Les trois paliers de ${souls} sont atteints`,

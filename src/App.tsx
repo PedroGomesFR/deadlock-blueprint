@@ -39,6 +39,7 @@ import {
   getLanes,
   rankLabel,
 } from './data/deadlockData';
+import { getItemPhaseStat, phaseAt } from './data/itemPhaseStats';
 import { getDataInfo } from './data/dataSource';
 import { analyzeDeadlockScreen, VisionDetectionResult } from './services/visionScanner';
 import { LANE_BY_PAIR, MatchSnapshot, MatchTracker, MatchUpdate, TeamBoard, clockAt } from './services/matchTracker';
@@ -586,6 +587,7 @@ export function App() {
         sellCandidates,
         investment,
         stat: (itemId) => getHeroItemStat(myHeroId, itemId),
+        phaseStat: (itemId, phase) => getItemPhaseStat(myHeroId, itemId, phase),
         clockS: clockMinuteS,
         laneOver,
         soldItems,
@@ -1162,9 +1164,15 @@ export function App() {
     const meta = getHeroMetaInfo(myHeroId);
     if (!stat || !meta) return null;
     const pick = `${Math.round(stat.pickRate * 100)}${lang === 'fr' ? ' %' : '%'}`;
+    // At equal souls in the current phase (or the one players usually buy it in), when the data has it
+    // (data/itemPhaseStats.ts): the plain win rate flatters the late items bought by players already ahead
+    const phase = phaseAt(clockS ?? stat.buyTimeS);
+    const phaseStat = getItemPhaseStat(myHeroId, entry.item.id, phase);
     const parts = [
       t('why.meta', pick, rankLabel(meta.badgeMin, lang), myHero.name),
-      t('why.winRate', formatPercent(stat.winRate, lang)),
+      phaseStat
+        ? t('why.phaseWinRate', formatPercent(phaseStat.winRate, lang), phase)
+        : t('why.winRate', formatPercent(stat.winRate, lang)),
     ];
     if (stat.buyTimeS > 0) parts.push(t('why.buyTime', formatDuration(stat.buyTimeS)));
     return parts.join(' · ');

@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { HEROES_DB, ITEMS_DB, generateTacticalPlan, getHeroItemStat, getHeroLateItems } from '../data/deadlockData';
+import { HEROES_DB, HeroBuildArchetype, ITEMS_DB, generateTacticalPlan, getHeroItemStat, getHeroLateItems } from '../data/deadlockData';
+import { GamePhase, getItemPhaseStat } from '../data/itemPhaseStats';
 import { makeTranslate } from '../i18n';
 import { entry, ids, SPIKE_BUILD } from '../test/queue';
 import {
   BuyQueue,
+  LATE_BUY_MIN_GAMES,
   computeBuyQueue,
+  demoteLateBuys,
   estimateClockS,
   isLaneOver,
   laneCounterDueS,
+  lateGameEntries,
   nudgeTowardKeySpike,
   placeCounters,
 } from './buyQueue';
@@ -111,6 +115,7 @@ function simulate(lineupsPerHero: number): Tally {
             sellCandidates,
             investment,
             stat,
+            phaseStat: (id, phase) => getItemPhaseStat(heroId, id, phase),
             laneOver,
             soldItems: sold,
             lateItems,
@@ -242,6 +247,70 @@ describe('placeCounters', () => {
   it('returns the queue itself when it holds no counter', () => {
     const queue = [entry('extra_spirit'), ...buildEntries];
     expect(placeCounters(queue, ctx())).toBe(queue);
+  });
+});
+
+describe('demoteLateBuys', () => {
+  const times: Record<string, number> = { slowing_hex: 700, extended_magazine: 200, titanic_magazine: 800, mystic_vulnerability: 900 };
+  // Win-rate points against the phase's usual item, at equal souls, by item and phase
+  const lifts: Record<string, Partial<Record<GamePhase, number>>> = {
+    slowing_hex: { 1: -0.016, 2: -0.054 },
+    extended_magazine: { 2: -0.05 },
+    mystic_vulnerability: { 2: -0.036 },
+  };
+  const ctx = (phase: GamePhase, over = {}) => ({
+    phase,
+    buyTimeS: (id: string) => times[id],
+    isKeyCore: () => false,
+    phaseStat: (id: string, p: GamePhase) => {
+      const lift = lifts[id]?.[p];
+      return lift === undefined ? undefined : { lift, games: LATE_BUY_MIN_GAMES };
+    },
+    t,
+    ...over,
+  });
+
+  it('moves a build item bought in a later phase than usual, clearly worse that late, to the end', () => {
+    const queue = [entry('slowing_hex'), entry('mystic_vulnerability'), entry('boundless_spirit')];
+    const out = demoteLateBuys(queue, ctx(2));
+    expect(ids(out)).toEqual(['boundless_spirit', 'slowing_hex', 'mystic_vulnerability']);
+    expect(out[1].reason).toBe('Too late for it now: −5.4 pts at equal souls');
+  });
+
+  it('keeps it in its usual phase, or when the drop is small or measured on too few games', () => {
+    const queue = [entry('slowing_hex'), entry('boundless_spirit')];
+    expect(ids(demoteLateBuys(queue, ctx(1)))).toEqual(['slowing_hex', 'boundless_spirit']);
+    const fewGames = ctx(2, { phaseStat: () => ({ lift: -0.1, games: LATE_BUY_MIN_GAMES - 1 }) });
+    expect(ids(demoteLateBuys(queue, fewGames))).toEqual(['slowing_hex', 'boundless_spirit']);
+    const small = ctx(2, { phaseStat: () => ({ lift: -0.019, games: 5000 }) });
+    expect(ids(demoteLateBuys(queue, small))).toEqual(['slowing_hex', 'boundless_spirit']);
+  });
+
+  it('never moves a key core item, a counter, a late item, or a component another queued item upgrades from', () => {
+    const keyCore = ctx(2, { isKeyCore: (id: string) => id === 'slowing_hex' });
+    expect(ids(demoteLateBuys([entry('slowing_hex'), entry('boundless_spirit')], keyCore))).toEqual(['slowing_hex', 'boundless_spirit']);
+    const counter = [entry('slowing_hex', 'team'), { ...entry('mystic_vulnerability'), extra: true }, entry('boundless_spirit')];
+    expect(ids(demoteLateBuys(counter, ctx(2)))).toEqual(['slowing_hex', 'mystic_vulnerability', 'boundless_spirit']);
+    expect(ITEMS_DB.titanic_magazine.upgradesFrom).toContain('extended_magazine');
+    const component = [entry('extended_magazine'), entry('titanic_magazine')];
+    expect(ids(demoteLateBuys(component, ctx(2)))).toEqual(['extended_magazine', 'titanic_magazine']);
+  });
+});
+
+describe('lateGameEntries', () => {
+  const build = { phases: { early: [], mid: [], late: ['boundless_spirit'], situational: [] } } as unknown as HeroBuildArchetype;
+  const picks: Record<string, number> = { juggernaut: 0.26, witchmail: 0.2, spiritual_overflow: 0.05 };
+  const stat = (id: string) => (picks[id] ? { pickRate: picks[id], buyTimeS: 1500 } : undefined);
+  const late = ['juggernaut', 'witchmail', 'spiritual_overflow'].filter((id) => ITEMS_DB[id]);
+
+  it('puts the late items that win most in the phase at equal souls first, the ones without numbers after', () => {
+    expect(late).toHaveLength(3);
+    const lift = (id: string) => ({ juggernaut: -0.036, spiritual_overflow: 0.053 } as Record<string, number>)[id];
+    expect(ids(lateGameEntries(build, late, ITEMS_DB, t, stat, lift))).toEqual(['spiritual_overflow', 'juggernaut', 'witchmail']);
+  });
+
+  it('keeps the most picked first without phase numbers', () => {
+    expect(ids(lateGameEntries(build, late, ITEMS_DB, t, stat))).toEqual(['juggernaut', 'witchmail', 'spiritual_overflow']);
   });
 });
 

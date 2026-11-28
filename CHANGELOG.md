@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### New
+- **Buy advice that follows the game's phase, at equal souls.** The win rates the app used flattered late, expensive items: players already ahead buy them sooner and win more anyway (Infernus at 20–30 min: Boundless Spirit 54.5 % plain, 50.8 % once that is taken out). The app now uses each item's win rate in the phase it is bought (0–9, 9–20, 20–30, 30+ min), corrected for the souls the buyer had (deadlock-api.com's `item-flow-stats`).
+  - Once your build is done, the next items are the ones that win most in the current phase for your hero, no longer simply the most bought.
+  - A build item you have not bought yet, that wins clearly less when bought that late, goes to the end of the list: "Too late for it now" (Haze's Slowing Hex at 20–30 min: 5.4 points below the usual item).
+  - "Why this item?" shows that win rate for the current phase.
+
 ### Fixed
 - **The weekly data update gave up on a busy API** (2026-11-16): it now waits as long as the API asks (`Retry-After`, or the end of the rate-limit window) before trying again.
 

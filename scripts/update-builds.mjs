@@ -9,7 +9,8 @@
 //                                           meilleur build publié (meilleur taux de victoire), ordre des sorts, et
 //                                           stats de chaque objet (taux d'achat, de victoire, moment d'achat),
 //                                           matchups contre chaque héros, duos de lane, objets qui gagnent contre
-//                                           chaque héros
+//                                           chaque héros, taux de victoire corrigé de chaque objet par phase de
+//                                           partie (phaseStats)
 //   public/icons/items/api/<id>.png       — icônes officielles (jamais d'écrasement des PNG existants)
 //   public/icons/abilities/api/<héros>_<touche>.png — icônes officielles des sorts (idem)
 //
@@ -50,6 +51,8 @@ const COUNTER_ITEM_MIN_MATCHES = 150;
 const COUNTER_ITEM_MIN_PICK = 0.05; // part des parties contre l'ennemi où l'objet est acheté
 const COUNTER_ITEM_MIN_LIFT = 0.01; // +1 point de victoire de plus que d'habitude
 const COUNTER_ITEMS_PER_ENEMY = 3;
+// Statistiques par phase de partie (item-flow-stats) : parties minimum pour garder un objet dans une phase
+const PHASE_MIN_MATCHES = 100;
 
 // Correspondance ids locaux historiques -> class_name Valve (stable même quand l'objet est renommé).
 const LOCAL_ID_BY_CLASS = {
@@ -381,6 +384,47 @@ function compactItemStats(rows) {
     out[r.item.id] = [Math.round(r.pick * 1000) / 1000, Math.round(r.wr * 1000) / 1000, Math.round(r.buy)];
   }
   return out;
+}
+
+/**
+ * Win rate of each item by the game phase it was bought in (item-flow-stats: fixed phases 0-9, 9-20, 20-30 and 30+
+ * min), as `adjusted_win_rate`: standardized to the phase's net-worth-at-buy distribution. The raw win rate is
+ * confounded by wealth: players already ahead buy their items sooner and win more (Infernus, Oracle+, 20-30 min:
+ * Boundless Spirit 54.5 % raw, 50.8 % adjusted; Toxic Bullets 43.2 % raw, 46.9 % adjusted).
+ *   phaseWinRates: [phase 0..3] -> mean adjusted win rate of the hero's items bought in that phase (weighted by games)
+ *   phaseStats:    itemId -> [win rate, games] for phase 0, then 1, 2, 3 (0, 0 when bought in fewer than
+ *                  PHASE_MIN_MATCHES games in that phase). The application smooths them (src/data/itemPhaseStats.ts).
+ * Optional fields (added after 2.1.4): a failed request only leaves them out for that hero.
+ */
+async function phaseStatsFor(heroApiId, filters, catalog) {
+  let flow;
+  try {
+    flow = await fetchJson(
+      '/v1/analytics/item-flow-stats',
+      { ...filters, hero_ids: heroApiId, min_matches: PHASE_MIN_MATCHES },
+      { analytics: true }
+    );
+  } catch (err) {
+    console.log(`  ⚠ statistiques par phase indisponibles pour le héros ${heroApiId} : ${err.message}`);
+    return {};
+  }
+  const nodes = (flow?.nodes || []).filter(
+    (n) => catalog.byApiId.has(n.item_id) && n.column >= 0 && n.column <= 3 && n.matches >= PHASE_MIN_MATCHES && Number.isFinite(n.adjusted_win_rate)
+  );
+  if (nodes.length === 0) return {};
+  const phaseWinRates = [0, 1, 2, 3].map((column) => {
+    const inPhase = nodes.filter((n) => n.column === column);
+    const games = inPhase.reduce((sum, n) => sum + n.matches, 0);
+    return games > 0 ? round3(inPhase.reduce((sum, n) => sum + n.adjusted_win_rate * n.matches, 0) / games) : 0;
+  });
+  const phaseStats = {};
+  for (const n of nodes) {
+    const id = catalog.byApiId.get(n.item_id).id;
+    const row = (phaseStats[id] ??= [0, 0, 0, 0, 0, 0, 0, 0]);
+    row[n.column * 2] = round3(n.adjusted_win_rate);
+    row[n.column * 2 + 1] = n.matches;
+  }
+  return { phaseWinRates, phaseStats };
 }
 
 /** Build « Méta » : objets les plus achetés par les joueurs du rang choisi, triés par moment d'achat moyen. */
@@ -804,6 +848,7 @@ async function main() {
       builds,
       itemStats: compactItemStats(rows),
       imbueTargets: await imbueTargetsFromBuilds(hero.id, catalog, slotByAbilityId),
+      ...(await phaseStatsFor(hero.id, filters, catalog)),
     };
     const b0 = builds[0].phases;
     console.log(
@@ -885,6 +930,16 @@ function validateGenerated(catalogJson, metaJson) {
     for (const [ally, row] of Object.entries(h.laneDuos || {})) {
       if (!heroes[ally]) errors.push(`${id} : duo avec un héros inconnu ${ally}`);
       if (row.length !== 2 || !row.every(isCount) || row[0] > row[1]) errors.push(`${id} : duo ${ally} ${row}`);
+    }
+    // Facultatifs (après 2.1.4) : taux de victoire corrigé par phase de partie
+    const isRate = (x) => typeof x === 'number' && x >= 0 && x <= 1;
+    if (h.phaseWinRates && (h.phaseWinRates.length !== 4 || !h.phaseWinRates.every(isRate))) {
+      errors.push(`${id} : phaseWinRates ${h.phaseWinRates}`);
+    }
+    for (const [itemId, row] of Object.entries(h.phaseStats || {})) {
+      if (!items[itemId]) errors.push(`${id} : objet inconnu ${itemId} (phases)`);
+      const valid = row.length === 8 && row.every((x, i) => (i % 2 === 0 ? isRate(x) : isCount(x)));
+      if (!valid) errors.push(`${id} : phaseStats ${itemId} ${row}`);
     }
     for (const [enemy, list] of Object.entries(h.counterItems || {})) {
       if (!heroes[enemy]) errors.push(`${id} : objets contre un héros inconnu ${enemy}`);
