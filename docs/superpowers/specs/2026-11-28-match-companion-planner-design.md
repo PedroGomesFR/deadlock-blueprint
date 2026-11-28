@@ -17,7 +17,7 @@ The later parts each add a new source of evidence to it, without changing the en
 | Part | Evidence | Status |
 | --- | --- | --- |
 | 1. Planner | Item win rate by game phase at equal souls (`itemPhaseStats.ts`) | this document |
-| 2. Enemies at equal souls | `counterItems` recomputed without the wealth bias | later |
+| 2. Enemies | Items' effect against each enemy (`enemyItemLifts`), team swaps, counters from the numbers | done, see below |
 | 3. Team lead | Item win rate when the team is behind or ahead (data lake, no rank filter) | later, to be measured |
 | 4. Live queries | Statistics for this exact match from deadlock-api.com during the game | later, needs the maintainers' agreement |
 
@@ -165,3 +165,27 @@ French, like the rest of the log; `journalReplay.ts` ignores unknown lines).
 
 No new field in the generated data: part 1 uses `phaseStats` and `itemStats`. No `SCHEMA_VERSION` change. A data
 file without `phaseStats` gives a plan identical to the build.
+
+## Part 2: the enemies (implemented)
+
+Measured first (Oracle+, 30 days): one hero against one enemy, split by game phase, is mostly noise (Infernus against
+Lady Geist: 8 of 114 item × phase cells beyond 2 standard errors, about what chance gives). The same enemy across all
+heroes is not (29 of 477 cells beyond 2.5 standard errors, ~6 by chance), and it contradicts the hand-written counters:
+Healbane +0.3 points against Lady Geist, regeneration items +3 to +4. The phase hardly changes an item's effect against
+an enemy, but the enemy's strength over the game does: Lady Geist's opponents are 5.9 points below their usual win
+rate before 9 min and 0.7 after 30, so every late item looked good against her.
+
+- **Data** (`scripts/update-builds.mjs` › `enemyItemLifts`): one `item-stats` call per hero with `bucket=enemy_hero`
+  (~60 MB read, instead of one call per enemy at ~2.4 GB). Each item is compared with what it would do without any
+  effect of its own against the enemy: its usual win rate on the hero, shifted by the real matchup and by how the
+  enemy's opponents fare at the item's phase of the game. The effect is first measured against the enemy across all
+  heroes (smoothed over 300 games), then for the hero (smoothed over 300 games towards the common effect). Kept: the
+  items the hero buys in 5 %+ of its games, |effect| ≥ 1 point. `counterItems` (read by 2.0.0+) is derived from it.
+- **Counters from the numbers** (`generateTacticalPlan`): a counter from the enemy's tags that the hero's players buy,
+  with no effect of 1 point or more against that enemy, is left out. The tags remain for the items the numbers do not
+  cover.
+- **Team swaps** (`planBuild`, `evidence.compScore`, from 4 voted enemies): an item of the plan that suits the enemy
+  team badly (sum of its effects ≤ −2 points, ≤ −4 for a key core item) gives way to an item of the same shop category
+  and the **same tier** (the build keeps its pace), bought in 5 %+ of the hero's games, that suits the team at least 3
+  points better. Same guard rails and same limit of 3 swaps per match as the late-buy swaps (`why: 'enemies'`).
+- **Measured** on the 264 simulated games: 209 swaps, 110 of them for the enemy team; no rule of the queue broken.
