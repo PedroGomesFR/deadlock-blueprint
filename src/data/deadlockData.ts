@@ -2558,6 +2558,11 @@ export function getHeroItemStat(heroId: string, itemId: string): HeroItemStat | 
   return row ? { pickRate: row[0], winRate: row[1], buyTimeS: row[2] } : undefined;
 }
 
+/** The items the hero's players buy (in 2 %+ of their games, itemStats): the build planner's replacement candidates. */
+export function getHeroStatItemIds(heroId: string): string[] {
+  return Object.keys(generatedHeroes()[heroId]?.itemStats ?? {}).filter((id) => ITEMS_DB[id]);
+}
+
 // Beyond the build: the late items players of the hero buy in enough games, once the game is long enough
 const LATE_ITEM_MIN_PICK_RATE = 0.03;
 const LATE_ITEM_MIN_BUY_TIME_S = 15 * 60;
