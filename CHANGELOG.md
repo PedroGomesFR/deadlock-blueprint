@@ -5,7 +5,9 @@
 ### New
 - **Buy advice that follows the game's phase, at equal souls.** The win rates the app used flattered late, expensive items: players already ahead buy them sooner and win more anyway (Infernus at 20–30 min: Boundless Spirit 54.5 % plain, 50.8 % once that is taken out). The app now uses each item's win rate in the phase it is bought (0–9, 9–20, 20–30, 30+ min), corrected for the souls the buyer had (deadlock-api.com's `item-flow-stats`).
   - Once your build is done, the next items are the ones that win most in the current phase for your hero, no longer simply the most bought.
-  - A build item you have not bought yet, that wins clearly less when bought that late, goes to the end of the list: "Too late for it now" (Haze's Slowing Hex at 20–30 min: 5.4 points below the usual item).
+  - **Your build adapts when an item comes too late.** A build item you have not bought yet, that wins clearly less when bought this late, is replaced by a better item of the same shop category ("Replaces …" on its card), or goes to the end of the list ("Too late for it now"). Haze at 25 min: Burst Fire is replaced by Spiritual Overflow (+7.8 points at equal souls). At most 3 replacements per match, kept for the match, so the build you chose stays recognizable.
+  - **What the enemies call for is never taken out**: an item that answers one of the enemies in front of you (the counters, and each enemy's best counters) is never replaced nor pushed back.
+  - **"Where your build is heading"**: under the spike bars (and in the overlay), the next big items of your build, replacements marked ⇄.
   - "Why this item?" shows that win rate for the current phase.
 
 ### Fixed
