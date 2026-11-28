@@ -87,6 +87,8 @@ export const MESSAGES_IT: Messages = {
   'buy.skipped': (name) => `${name}: segnato come comprato`,
   'buy.undo': 'Annulla',
   'buy.then': 'Poi',
+  'plan.heading': 'Dove va la tua build',
+  'plan.instead': (from) => `Al posto di ${from}`,
   'buy.more': (n) => `altri ${n}`,
   'buy.less': 'Mostra meno',
   'more.title': 'Ordine abilità, piano della build e oggetti comprati',
@@ -100,6 +102,8 @@ export const MESSAGES_IT: Messages = {
   'reason.lateCore': 'Core di fine partita',
   'reason.lateExtra': 'Fine partita: dopo la build',
   'reason.lateBuy': (points) => `Ormai tardi: −${(points * 100).toFixed(1).replace('.', ',')} punti a parità di anime`,
+  'reason.planSwap': (from, points, phase) =>
+    `Sostituisce ${from}: +${(points * 100).toFixed(1).replace('.', ',')} punti se comprato ${['prima dei 9 min', 'tra 9 e 20 min', 'tra 20 e 30 min', 'dopo i 30 min'][phase]}, a parità di anime`,
   'why.meta': (pick, rank, hero) => `Comprato nel ${pick} delle partite ${rank} con ${hero}`,
   'why.winRate': (wr) => `${wr} di vittorie quando viene comprato`,
   'why.phaseWinRate': (wr, phase) =>

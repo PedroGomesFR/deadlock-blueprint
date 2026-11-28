@@ -87,6 +87,8 @@ export const MESSAGES_EN: Messages = {
   'buy.skipped': (name) => `${name}: marked as bought`,
   'buy.undo': 'Undo',
   'buy.then': 'Then',
+  'plan.heading': 'Where your build is heading',
+  'plan.instead': (from) => `Instead of ${from}`,
   'buy.more': (n) => `${n} more`,
   'buy.less': 'Show less',
   'more.title': 'Ability order, build plan and owned items',
@@ -100,6 +102,8 @@ export const MESSAGES_EN: Messages = {
   'reason.lateCore': 'Late-game core',
   'reason.lateExtra': 'Late game: after the build',
   'reason.lateBuy': (points) => `Too late for it now: −${(points * 100).toFixed(1)} pts at equal souls`,
+  'reason.planSwap': (from, points, phase) =>
+    `Replaces ${from}: +${(points * 100).toFixed(1)} pts bought ${['before 9 min', 'at 9-20 min', 'at 20-30 min', 'after 30 min'][phase]}, at equal souls`,
   'why.meta': (pick, rank, hero) => `Bought in ${pick} of ${rank} ${hero} games`,
   'why.winRate': (wr) => `${wr} win rate with it`,
   'why.phaseWinRate': (wr, phase) =>

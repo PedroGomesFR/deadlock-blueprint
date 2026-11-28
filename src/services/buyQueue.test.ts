@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { HEROES_DB, HeroBuildArchetype, ITEMS_DB, generateTacticalPlan, getHeroItemStat, getHeroLateItems } from '../data/deadlockData';
-import { GamePhase, getItemPhaseStat } from '../data/itemPhaseStats';
+import {
+  HEROES_DB,
+  HeroBuildArchetype,
+  ITEMS_DB,
+  generateTacticalPlan,
+  getHeroItemStat,
+  getHeroLateItems,
+  getHeroStatItemIds,
+} from '../data/deadlockData';
+import { getItemPhaseStat, phaseAt } from '../data/itemPhaseStats';
+import { PlanSwap, planBuild } from './buildPlanner';
 import { makeTranslate } from '../i18n';
 import { entry, ids, SPIKE_BUILD } from '../test/queue';
 import {
   BuyQueue,
-  LATE_BUY_MIN_GAMES,
+  applyPlan,
   computeBuyQueue,
-  demoteLateBuys,
   estimateClockS,
   isLaneOver,
   laneCounterDueS,
@@ -25,7 +33,14 @@ import {
   sellKeepsSpikes,
   spikeOrder,
 } from './investments';
-import { QueueEntry, getBuildItemIds, getComponentIds, getSellCandidates, getSlotPlans } from './recommendations';
+import {
+  QueueEntry,
+  effectiveOwnedSet,
+  getBuildItemIds,
+  getComponentIds,
+  getSellCandidates,
+  getSlotPlans,
+} from './recommendations';
 
 const t = makeTranslate('en');
 
@@ -53,6 +68,11 @@ interface Tally {
   soldSuggestedAgain: number; // an item sold this game (or one of its components) back among the 6 shown
   emptyQueueSouls: number[]; // souls spent when the queue ran out (the game goes on to 45,000)
   finalTier4: number[]; // Tier 4 items owned at the end of each game
+  swaps: number;
+  swapPairs: Map<string, number>;
+  demotions: number;
+  swapOfOwnedOrSold: number; // a swap from or to an item owned or sold at that point
+  swapCategoryChanged: number; // a swap that changes the shop category
 }
 
 /**
@@ -74,6 +94,11 @@ function simulate(lineupsPerHero: number): Tally {
     soldSuggestedAgain: 0,
     emptyQueueSouls: [],
     finalTier4: [],
+    swaps: 0,
+    swapPairs: new Map(),
+    demotions: 0,
+    swapOfOwnedOrSold: 0,
+    swapCategoryChanged: 0,
   };
   for (const fedMode of [false, true]) {
     for (const heroId of heroIds) {
@@ -95,15 +120,40 @@ function simulate(lineupsPerHero: number): Tally {
         const sold: string[] = [];
         let spent = 0;
         let laneOverLatched = false;
+        let planSwaps: PlanSwap[] = [];
         const seenLane = new Set<string>();
         for (let step = 0; step < 40 && spent < 45000; step++) {
           const laneOver: boolean = laneOverLatched || isLaneOver(undefined, spent);
           laneOverLatched = laneOver;
           const status = { itemIds: owned, occupied: owned.length, locked: 0, unmatched: 0 };
-          const sellCandidates = getSellCandidates(status, build, counterIds);
           const investment = investmentProgress(order, owned);
-          const { queue }: BuyQueue = computeBuyQueue({
+          const phase = phaseAt(estimateClockS(spent));
+          const buildPlan = planBuild({
             build,
+            phase,
+            ownedItems: owned,
+            soldItems: sold,
+            lockedItemId: null,
+            enemyCounters: [
+              ...plan.priorityItems.map((r) => r.item.id),
+              ...plan.matchupAlerts.flatMap((a) => a.counters.map((c) => c.item.id)),
+            ],
+            previousSwaps: planSwaps,
+            evidence: { phaseStat: (id, p) => getItemPhaseStat(heroId, id, p), stat, candidates: getHeroStatItemIds(heroId) },
+          });
+          const ownedOrSold = effectiveOwnedSet([...owned, ...sold]);
+          for (const swap of buildPlan.swaps.filter((s) => !planSwaps.includes(s))) {
+            tally.swaps++;
+            const pair = `${heroId}: ${swap.fromId}→${swap.toId}`;
+            tally.swapPairs.set(pair, (tally.swapPairs.get(pair) ?? 0) + 1);
+            if (ownedOrSold.has(swap.fromId) || ownedOrSold.has(swap.toId)) tally.swapOfOwnedOrSold++;
+            if (ITEMS_DB[swap.fromId].category !== ITEMS_DB[swap.toId].category) tally.swapCategoryChanged++;
+          }
+          planSwaps = buildPlan.swaps;
+          tally.demotions += buildPlan.demoted.length;
+          const sellCandidates = getSellCandidates(status, buildPlan.build, counterIds);
+          const { queue }: BuyQueue = computeBuyQueue({
+            build: buildPlan.build,
             priorityItems: plan.priorityItems,
             matchupAlerts: plan.matchupAlerts,
             laneOutlook: plan.laneStrategy.outlook?.outlook,
@@ -115,7 +165,9 @@ function simulate(lineupsPerHero: number): Tally {
             sellCandidates,
             investment,
             stat,
-            phaseStat: (id, phase) => getItemPhaseStat(heroId, id, phase),
+            phaseStat: (id, p) => getItemPhaseStat(heroId, id, p),
+            swaps: buildPlan.swaps,
+            demoted: buildPlan.demoted,
             laneOver,
             soldItems: sold,
             lateItems,
@@ -250,50 +302,24 @@ describe('placeCounters', () => {
   });
 });
 
-describe('demoteLateBuys', () => {
-  const times: Record<string, number> = { slowing_hex: 700, extended_magazine: 200, titanic_magazine: 800, mystic_vulnerability: 900 };
-  // Win-rate points against the phase's usual item, at equal souls, by item and phase
-  const lifts: Record<string, Partial<Record<GamePhase, number>>> = {
-    slowing_hex: { 1: -0.016, 2: -0.054 },
-    extended_magazine: { 2: -0.05 },
-    mystic_vulnerability: { 2: -0.036 },
+describe('applyPlan', () => {
+  const plan = {
+    swaps: [{ fromId: 'slowing_hex', toId: 'mercurial_magnum', phase: 2 as const, gain: 0.099 }],
+    demoted: [{ itemId: 'swift_striker', phase: 2 as const, lift: -0.038 }],
   };
-  const ctx = (phase: GamePhase, over = {}) => ({
-    phase,
-    buyTimeS: (id: string) => times[id],
-    isKeyCore: () => false,
-    phaseStat: (id: string, p: GamePhase) => {
-      const lift = lifts[id]?.[p];
-      return lift === undefined ? undefined : { lift, games: LATE_BUY_MIN_GAMES };
-    },
-    t,
-    ...over,
+
+  it('moves the demoted items to the end, and says why on a replacing item', () => {
+    const queue = [entry('swift_striker'), entry('mercurial_magnum'), entry('boundless_spirit')];
+    const out = applyPlan(queue, plan, ITEMS_DB, t);
+    expect(ids(out)).toEqual(['mercurial_magnum', 'boundless_spirit', 'swift_striker']);
+    const from = ITEMS_DB.slowing_hex.name.split('(')[0].trim();
+    expect(out[0].reason).toBe(`Replaces ${from}: +9.9 pts bought at 20-30 min, at equal souls`);
+    expect(out[2].reason).toBe('Too late for it now: −3.8 pts at equal souls');
   });
 
-  it('moves a build item bought in a later phase than usual, clearly worse that late, to the end', () => {
-    const queue = [entry('slowing_hex'), entry('mystic_vulnerability'), entry('boundless_spirit')];
-    const out = demoteLateBuys(queue, ctx(2));
-    expect(ids(out)).toEqual(['boundless_spirit', 'slowing_hex', 'mystic_vulnerability']);
-    expect(out[1].reason).toBe('Too late for it now: −5.4 pts at equal souls');
-  });
-
-  it('keeps it in its usual phase, or when the drop is small or measured on too few games', () => {
-    const queue = [entry('slowing_hex'), entry('boundless_spirit')];
-    expect(ids(demoteLateBuys(queue, ctx(1)))).toEqual(['slowing_hex', 'boundless_spirit']);
-    const fewGames = ctx(2, { phaseStat: () => ({ lift: -0.1, games: LATE_BUY_MIN_GAMES - 1 }) });
-    expect(ids(demoteLateBuys(queue, fewGames))).toEqual(['slowing_hex', 'boundless_spirit']);
-    const small = ctx(2, { phaseStat: () => ({ lift: -0.019, games: 5000 }) });
-    expect(ids(demoteLateBuys(queue, small))).toEqual(['slowing_hex', 'boundless_spirit']);
-  });
-
-  it('never moves a key core item, a counter, a late item, or a component another queued item upgrades from', () => {
-    const keyCore = ctx(2, { isKeyCore: (id: string) => id === 'slowing_hex' });
-    expect(ids(demoteLateBuys([entry('slowing_hex'), entry('boundless_spirit')], keyCore))).toEqual(['slowing_hex', 'boundless_spirit']);
-    const counter = [entry('slowing_hex', 'team'), { ...entry('mystic_vulnerability'), extra: true }, entry('boundless_spirit')];
-    expect(ids(demoteLateBuys(counter, ctx(2)))).toEqual(['slowing_hex', 'mystic_vulnerability', 'boundless_spirit']);
-    expect(ITEMS_DB.titanic_magazine.upgradesFrom).toContain('extended_magazine');
-    const component = [entry('extended_magazine'), entry('titanic_magazine')];
-    expect(ids(demoteLateBuys(component, ctx(2)))).toEqual(['extended_magazine', 'titanic_magazine']);
+  it('returns the queue itself without a plan', () => {
+    const queue = [entry('swift_striker')];
+    expect(applyPlan(queue, { swaps: [], demoted: [] }, ITEMS_DB, t)).toBe(queue);
   });
 });
 
@@ -405,6 +431,19 @@ describe('nudgeTowardKeySpike', () => {
 describe('the buy queue on simulated games', () => {
   // 44 heroes x 3 lineups, each also with the lane opponent marked fed: 264 games
   const tally = simulate(3);
+
+  it('plans within its guard rails: no owned or sold item swapped, shop category kept', () => {
+    expect(tally.swapOfOwnedOrSold).toBe(0);
+    expect(tally.swapCategoryChanged).toBe(0);
+  });
+
+  it('reports how often the planner departs from the build', () => {
+    console.log(
+      `planner on ${tally.games} games: ${tally.swaps} swaps, ${tally.demotions} demotions (item-steps); top swaps: ` +
+        [...tally.swapPairs].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([pair, n]) => `${pair} ×${n}`).join(', ')
+    );
+    expect(tally.swaps).toBeGreaterThan(0);
+  });
 
   it('never puts a counter ahead of a key core item that is already due', () => {
     expect(tally.games).toBe(264);

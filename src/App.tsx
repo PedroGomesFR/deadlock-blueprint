@@ -32,6 +32,7 @@ import {
   getAbilityIcon,
   getHeroImbueTarget,
   getHeroItemStat,
+  getHeroStatItemIds,
   getHeroLateItems,
   getHeroMetaInfo,
   getHeroesDb,
@@ -55,7 +56,9 @@ import {
   isStaleLock,
   withLockedFirst,
 } from './services/recommendations';
-import { computeBuyQueue, getSpikeSafeSlotPlans, isLaneOver } from './services/buyQueue';
+import { computeBuyQueue, estimateClockS, getSpikeSafeSlotPlans, isLaneOver } from './services/buyQueue';
+import { PlanSwap, planBuild } from './services/buildPlanner';
+import { PlanHeading } from './components/PlanHeading';
 import {
   inBuyOrder,
   investmentItems,
@@ -192,6 +195,7 @@ export type UiScale = (typeof UI_SCALES)[number];
 const HERO_LOCKED_KEY = 'dl_heroLocked';
 const FED_ENEMIES_KEY = 'dl_fedEnemies';
 const SOLD_ITEMS_KEY = 'dl_soldItems';
+const PLAN_SWAPS_KEY = 'dl_planSwaps';
 // Who is dead in the top bar right now (services/matchTracker.ts), written by the main window only when it changes
 const BOARD_KEY = 'dl_board';
 // Mid Boss kills marked by hand this match (services/nowAdvice.ts), shared with the overlay
@@ -290,6 +294,18 @@ export function App() {
   const storeSoldItems = useCallback((ids: string[]) => {
     setSoldItems(ids);
     localStorage.setItem(SOLD_ITEMS_KEY, JSON.stringify(ids));
+  }, []);
+  // The build planner's swaps this match (services/buildPlanner.ts): they stay for the match, shared with the overlay
+  const [planSwaps, setPlanSwaps] = useState<PlanSwap[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(PLAN_SWAPS_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const storePlanSwaps = useCallback((swaps: PlanSwap[]) => {
+    setPlanSwaps(swaps);
+    localStorage.setItem(PLAN_SWAPS_KEY, JSON.stringify(swaps));
   }, []);
   // Enemies marked fed by the player (their counters come first), cleared at a new match: shared with the overlay
   const [fedEnemyIds, setFedEnemyIds] = useState<string[]>(() => {
@@ -403,6 +419,7 @@ export function App() {
         setTeamEnemyIds(JSON.parse(localStorage.getItem('dl_teamEnemyIds') || '[]'));
         setOwnedItems(JSON.parse(localStorage.getItem('dl_ownedItems') || '[]'));
         setSoldItems(JSON.parse(localStorage.getItem(SOLD_ITEMS_KEY) || '[]'));
+        setPlanSwaps(JSON.parse(localStorage.getItem(PLAN_SWAPS_KEY) || '[]'));
         setFedEnemyIds(JSON.parse(localStorage.getItem(FED_ENEMIES_KEY) || '[]'));
         setBoard(JSON.parse(localStorage.getItem(BOARD_KEY) || 'null'));
         setMidBoss(JSON.parse(localStorage.getItem(MID_BOSS_KEY) || 'null'));
@@ -490,6 +507,8 @@ export function App() {
 
   // Match clock (extrapolated between two readings)
   const clockS = board?.clock ? Math.floor(clockAt(board.clock, nowMs)) : undefined;
+  // The clock by the minute: the push windows of a spike (SPIKES) and the due times do not need the second
+  const clockMinuteS = clockS === undefined ? undefined : Math.floor(clockS / 60) * 60;
 
   // Laning ends at 10 min (the clock, else about 6,400 souls spent). Latched for the match: the clock is forgotten 15 s
   // after the top bar was last seen, and a lane counter must not come back with it
@@ -527,16 +546,55 @@ export function App() {
 
   const isFull = isInventoryFull(inventoryStatus);
 
+  // The #1 stays locked until it is bought or skipped (or the hero/build changes):
+  // new counters or a re-ordering of the queue only affect #2 and beyond.
+  const lockKey = `${myHeroId}|${activeBuild.id}`;
+  const lockedItemId = lockedNext?.key === lockKey ? lockedNext.itemId : null;
+
+  // The build planner (services/buildPlanner.ts): the active build adjusted to the match. Recomputed only when the
+  // game phase, the owned or sold items, the enemies' counters, the lock or the swaps change, never at the scan rate.
+  const planPhase = phaseAt(clockMinuteS ?? estimateClockS(soulsSpent));
+  const enemyCounters = useMemo(
+    () => [
+      ...tacticalPlan.priorityItems.map((r) => r.item.id),
+      ...tacticalPlan.matchupAlerts.flatMap((a) => a.counters.map((c) => c.item.id)),
+    ],
+    [tacticalPlan.priorityItems, tacticalPlan.matchupAlerts]
+  );
+  const plan = useMemo(
+    () =>
+      planBuild({
+        build: activeBuild,
+        phase: planPhase,
+        ownedItems,
+        soldItems,
+        lockedItemId,
+        enemyCounters,
+        previousSwaps: planSwaps,
+        evidence: {
+          phaseStat: (itemId, phase) => getItemPhaseStat(myHeroId, itemId, phase),
+          stat: (itemId) => getHeroItemStat(myHeroId, itemId),
+          candidates: getHeroStatItemIds(myHeroId),
+        },
+      }),
+    [activeBuild, planPhase, ownedItems, soldItems, lockedItemId, enemyCounters, planSwaps, myHeroId]
+  );
+  // A new swap is kept for the match (dl_planSwaps), written only when it changes
+  useEffect(() => {
+    if (isDedicatedOverlayWindow) return; // the main window writes, the overlay reads
+    if (JSON.stringify(plan.swaps) !== JSON.stringify(planSwaps)) storePlanSwaps(plan.swaps);
+  }, [isDedicatedOverlayWindow, plan.swaps, planSwaps, storePlanSwaps]);
+
   // Late items beyond the build (the queue goes on with them once the build runs out)
   const lateItems = useMemo(() => getHeroLateItems(myHeroId), [myHeroId]);
   const sellCandidates = useMemo(
     () =>
       getSellCandidates(
         inventoryStatus,
-        activeBuild,
+        plan.build,
         new Set([...tacticalPlan.priorityItems.map((r) => r.item.id), ...lateItems])
       ),
-    [inventoryStatus, activeBuild, tacticalPlan.priorityItems, lateItems]
+    [inventoryStatus, plan.build, tacticalPlan.priorityItems, lateItems]
   );
 
   // Owned items plus the components they consumed (owning Greater Expansion means Mystic Expansion is done)
@@ -548,19 +606,17 @@ export function App() {
     () =>
       spikeOrder(
         inBuyOrder(
-          getBuildItemIds(activeBuild),
+          getBuildItemIds(plan.build),
           (itemId) => getHeroItemStat(myHeroId, itemId)?.buyTimeS || undefined
         )
       ),
-    [activeBuild, myHeroId]
+    [plan.build, myHeroId]
   );
   // Hand-marked items ("Skip") count only once the scanner sees them (services/investments.ts)
   const investedItems = useMemo(
     () => investmentItems(ownedItems, readManualOwned(), inventoryStatus?.itemIds ?? null),
     [ownedItems, inventoryStatus]
   );
-  // The clock by the minute: the push windows of a spike (SPIKES) and the due times do not need the second
-  const clockMinuteS = clockS === undefined ? undefined : Math.floor(clockS / 60) * 60;
   const investment = useMemo(
     () => investmentProgress(buildSpikeOrder, investedItems, clockMinuteS),
     [buildSpikeOrder, investedItems, clockMinuteS]
@@ -575,7 +631,7 @@ export function App() {
   const { queue: rawNextToBuyQueue, counters: purchaseCounters } = useMemo(
     () =>
       computeBuyQueue({
-        build: activeBuild,
+        build: plan.build,
         priorityItems: tacticalPlan.priorityItems,
         matchupAlerts: tacticalPlan.matchupAlerts,
         laneOutlook: tacticalPlan.laneStrategy.outlook?.outlook,
@@ -588,13 +644,15 @@ export function App() {
         investment,
         stat: (itemId) => getHeroItemStat(myHeroId, itemId),
         phaseStat: (itemId, phase) => getItemPhaseStat(myHeroId, itemId, phase),
+        swaps: plan.swaps,
+        demoted: plan.demoted,
         clockS: clockMinuteS,
         laneOver,
         soldItems,
         lateItems,
       }),
     [
-      activeBuild,
+      plan,
       tacticalPlan.priorityItems,
       tacticalPlan.matchupAlerts,
       tacticalPlan.laneStrategy.outlook,
@@ -613,10 +671,6 @@ export function App() {
     ]
   );
 
-  // The #1 stays locked until it is bought or skipped (or the hero/build changes):
-  // new counters or a re-ordering of the queue only affect #2 and beyond.
-  const lockKey = `${myHeroId}|${activeBuild.id}`;
-  const lockedItemId = lockedNext?.key === lockKey ? lockedNext.itemId : null;
 
   useEffect(() => {
     if (isDedicatedOverlayWindow) return; // the overlay follows the main window's lock
@@ -737,6 +791,14 @@ export function App() {
   }, [nextToBuyQueue, slotPlans, currentSouls]);
 
   useEffect(() => {
+    logState(
+      'PLAN',
+      `phase=${planPhase} remplacés=[${plan.swaps.map((sw) => `${sw.fromId}→${sw.toId} +${(sw.gain * 100).toFixed(1)}`).join(', ')}] ` +
+        `repoussés=[${plan.demoted.map((d) => d.itemId).join(', ')}] vers=[${plan.heading.join(', ')}]`
+    );
+  }, [plan, planPhase]);
+
+  useEffect(() => {
     const deadSlots = (slots: TeamBoard['allies']) =>
       slots.flatMap((s, i) => (s.dead ? [`${i}:${s.heroId ?? '?'}`] : [])).join(',');
     // Written when it changes: the clock only to the minute, or this line would come every second
@@ -788,6 +850,7 @@ export function App() {
     snapshotRef.current = { ...snapshotRef.current, ownedItems: [], soldItems: [], inventoryStatus: null };
     setOwnedItems([]);
     storeSoldItems([]);
+    storePlanSwaps([]);
     setInventoryStatus(null);
     storeFedEnemies([]);
     storeMidBoss(null);
@@ -795,7 +858,7 @@ export function App() {
     // A new match starts from the queue's head, not from the item locked at the end of the last one
     setLockedNext(null);
     localStorage.removeItem('dl_lockedNext');
-  }, [storeFedEnemies, storeMidBoss, storeSoldItems]);
+  }, [storeFedEnemies, storeMidBoss, storePlanSwaps, storeSoldItems]);
 
   const boardJsonRef = useRef<string>(JSON.stringify(board));
 
@@ -1539,6 +1602,7 @@ export function App() {
                   <ShoppingCart className="w-3 h-3 text-accent-400" /> {t('overlay.buyNow')}
                 </span>
                 <InvestmentLine investment={investment} clockS={clockS} compact />
+                <PlanHeading heading={plan.heading} swaps={plan.swaps} items={ITEMS} compact />
                 {nextToBuyQueue.slice(0, 3).map((entry, idx) => {
                   const canAfford = currentSouls !== null && currentSouls >= entry.item.cost;
                   const shortName = entry.item.name.split('(')[0].trim();
@@ -2013,6 +2077,7 @@ export function App() {
                       )}
                     </div>
                     <InvestmentLine investment={investment} clockS={clockS} />
+                    <PlanHeading heading={plan.heading} swaps={plan.swaps} items={ITEMS} />
                   </div>
 
                   {/* The next purchase large, then #2–#4 (up to #6 on demand) */}

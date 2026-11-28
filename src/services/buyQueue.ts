@@ -10,11 +10,12 @@
  * 6. a team counter, once the first spike is done,
  * 7. once the build runs out: its situational items and the hero's usual late items (Tier 3-4), the ones that win most
  *    in the current phase at equal souls first (itemPhaseStats.ts), otherwise the most picked,
- * 8. a build item bought too late: players who buy it in a later phase than usual win clearly less with it.
+ * 8. the build planner's demoted items (buildPlanner.ts): bought too late, players win clearly less with them.
  */
 import type { DeadlockItem, HeroBuildArchetype, TacticalRecommendation } from '../data/deadlockData';
 import type { LaneOutlook } from '../data/matchupStats';
 import { GamePhase, phaseAt } from '../data/itemPhaseStats';
+import type { PlanDeparture, PlanSwap } from './buildPlanner';
 import type { Translate } from '../i18n';
 import { KEY_CORE_PICK_RATE, SPIKES, InvestmentProgress, sellKeepsSpikes, spikeBadge, totalInvested } from './investments';
 import {
@@ -25,7 +26,6 @@ import {
   dropAnsweredCounters,
   effectiveOwnedSet,
   getBuildItemIds,
-  getComponentIds,
   getNextPurchases,
   getPurchaseCounters,
   getSlotPlans,
@@ -61,6 +61,9 @@ export interface BuyQueueInput extends InventoryView {
   lateItems?: string[];
   /** The hero's win rate with an item bought in a game phase, at equal souls (getItemPhaseStat), when known */
   phaseStat?: PhaseStatLookup;
+  /** The build planner's departures (buildPlanner.ts): the replacing items' reasons, the items left for the end */
+  swaps?: PlanSwap[];
+  demoted?: PlanDeparture[];
 }
 
 export type PhaseStatLookup = (itemId: string, phase: GamePhase) => { lift: number; games: number } | undefined;
@@ -113,9 +116,7 @@ export function computeBuyQueue(input: BuyQueueInput): BuyQueue {
     const plan = getSpikeSafeSlotPlans(queue.slice(0, 6), input).get(itemId);
     return plan?.kind === 'sell' ? plan.itemId : undefined;
   };
-  const timely = input.phaseStat
-    ? demoteLateBuys(placed, { phase, buyTimeS, isKeyCore, phaseStat: input.phaseStat, t: input.t })
-    : placed;
+  const timely = applyPlan(placed, { swaps: input.swaps ?? [], demoted: input.demoted ?? [] }, input.items, input.t);
   return {
     queue: nudgeTowardKeySpike(timely, investedItems, investment, { buyTimeS, isKeyCore, soldFor }),
     counters,
@@ -308,42 +309,28 @@ export function nudgeTowardKeySpike(
   return queue;
 }
 
-/** A build item bought this much worse than the phase's usual item, at equal souls, is too late (2 win-rate points) */
-export const LATE_BUY_MAX_LIFT = -0.02;
-/** ...measured on at least this many games of the hero bought in that phase */
-export const LATE_BUY_MIN_GAMES = 300;
-
-export interface LateBuyContext {
-  /** The current game phase (phaseAt of the clock, read or estimated) */
-  phase: GamePhase;
-  buyTimeS: (itemId: string) => number | undefined;
-  isKeyCore: (itemId: string) => boolean;
-  phaseStat: PhaseStatLookup;
-  t: Translate;
-}
-
 /**
- * Build items still unbought in a later phase than players usually buy them, that players who buy them that late
- * win clearly less with (at equal souls), go to the end of the queue: bought when nothing better is left. Measured on
- * 6 heroes (Oracle+, 30 days): Haze's Slowing Hex 1.6 points below the usual item at 9-20 min, 5.4 at 20-30 min;
- * Mina's Quicksilver Reload 0.5 at 0-9 min, 10.9 at 9-20 min. Never a key core item, a counter, a late item beyond
- * the build, nor a component of another item still in the queue (its upgrade needs it).
+ * The build planner's departures on the queue (buildPlanner.ts): a replacing item says what it replaces and why,
+ * a demoted item goes to the end ("Too late for it now"), bought when nothing better is left.
  */
-export function demoteLateBuys(queue: QueueEntry[], ctx: LateBuyContext): QueueEntry[] {
-  const components = new Set(queue.flatMap((entry) => [...getComponentIds(entry.item.id)]));
-  const late = new Map<QueueEntry, number>();
-  for (const entry of queue) {
-    const id = entry.item.id;
-    const usual = ctx.buyTimeS(id);
-    if (entry.role || entry.extra || usual === undefined || phaseAt(usual) >= ctx.phase) continue;
-    if (ctx.isKeyCore(id) || components.has(id)) continue;
-    const stat = ctx.phaseStat(id, ctx.phase);
-    if (stat && stat.games >= LATE_BUY_MIN_GAMES && stat.lift <= LATE_BUY_MAX_LIFT) late.set(entry, stat.lift);
-  }
-  if (late.size === 0) return queue;
-  const demoted = [...late].map(([entry, lift]) => ({
-    ...entry,
-    reason: ctx.t('reason.lateBuy', -lift),
-  }));
-  return [...queue.filter((entry) => !late.has(entry)), ...demoted];
+export function applyPlan(
+  queue: QueueEntry[],
+  plan: { swaps: PlanSwap[]; demoted: PlanDeparture[] },
+  items: Record<string, DeadlockItem>,
+  t: Translate
+): QueueEntry[] {
+  if (plan.swaps.length === 0 && plan.demoted.length === 0) return queue;
+  const swapOf = new Map(plan.swaps.map((swap) => [swap.toId, swap]));
+  const liftOf = new Map(plan.demoted.map((d) => [d.itemId, d.lift]));
+  const explained = queue.map((entry) => {
+    const swap = swapOf.get(entry.item.id);
+    if (!swap || entry.role) return entry;
+    const from = (items[swap.fromId]?.name ?? swap.fromId).split('(')[0].trim();
+    return { ...entry, reason: t('reason.planSwap', from, swap.gain, swap.phase) };
+  });
+  const kept = explained.filter((entry) => !liftOf.has(entry.item.id) || entry.role || entry.extra);
+  const demoted = explained
+    .filter((entry) => !kept.includes(entry))
+    .map((entry) => ({ ...entry, reason: t('reason.lateBuy', -liftOf.get(entry.item.id)!) }));
+  return [...kept, ...demoted];
 }
