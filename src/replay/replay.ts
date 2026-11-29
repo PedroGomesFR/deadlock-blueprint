@@ -39,6 +39,7 @@ export interface ReplaySummary {
   frame: string;
   mode: 'hud' | 'shop' | 'other';
   scoreboard: boolean; // scoreboard (TAB) open
+  scoreboardItems: string[] | null; // per player (6 allies, 6 enemies): "item item ?" ('?' unknown icon)
   highlighted: string | null;
   abilityHero: string | null;
   mySlot: number;
@@ -67,6 +68,7 @@ function summarize(d: VisionDetectionResult): ReplaySummary {
     frame: `${d.frameWidth}x${d.frameHeight}`,
     mode: d.shopOpen ? 'shop' : d.hudVisible ? 'hud' : 'other',
     scoreboard: Boolean(d.scoreboardOpen),
+    scoreboardItems: d.scoreboardItems ? d.scoreboardItems.map((items) => items.map((id) => id ?? '?').join(' ')) : null,
     highlighted: d.highlightedHeroId ?? null,
     abilityHero: d.abilityHeroId ?? null,
     mySlot: d.mySlotIndex ?? -1,
@@ -137,8 +139,8 @@ async function composeFrame(job: ReplayJob): Promise<ImageBitmap> {
   } else if (mode === 'ultrawide' || mode === 'height-scaled') {
     const scale = height / 1080;
     const centerOffsetX = Math.round((width - 1920 * scale) / 2);
-    // Top bar centered
-    ctx.drawImage(baseCanvas, 0, 0, 1920, 260, centerOffsetX, 0, Math.round(1920 * scale), Math.round(260 * scale));
+    // Top bar centered, and the scoreboard under it (its columns are under the portraits)
+    ctx.drawImage(baseCanvas, 0, 0, 1920, 580, centerOffsetX, 0, Math.round(1920 * scale), Math.round(580 * scale));
     // Bottom-left inventory + souls pinned to left edge
     ctx.drawImage(baseCanvas, 0, 580, 680, 500, 0, height - Math.round(500 * scale), Math.round(680 * scale), Math.round(500 * scale));
     // Bottom-center abilities centered

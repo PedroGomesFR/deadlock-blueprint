@@ -44,7 +44,15 @@ import { getItemPhaseStat, phaseAt } from './data/itemPhaseStats';
 import { compScore as teamFit } from './data/matchupStats';
 import { getDataInfo } from './data/dataSource';
 import { analyzeDeadlockScreen, VisionDetectionResult } from './services/visionScanner';
-import { LANE_BY_PAIR, MatchSnapshot, MatchTracker, MatchUpdate, TeamBoard, clockAt } from './services/matchTracker';
+import {
+  LANE_BY_PAIR,
+  MatchSnapshot,
+  MatchTracker,
+  MatchUpdate,
+  PlayerItemsMap,
+  TeamBoard,
+  clockAt,
+} from './services/matchTracker';
 import { MidBossState, NowAdvice, getNowAdvice, midBossBackAt } from './services/nowAdvice';
 import {
   INVENTORY_SLOTS,
@@ -204,6 +212,8 @@ const BOARD_KEY = 'dl_board';
 const MID_BOSS_KEY = 'dl_midBoss';
 // When the scoreboard (TAB) was last seen: the reminder to hold TAB (main window writes, overlay reads)
 const SCOREBOARD_SEEN_KEY = 'dl_scoreboardSeenAt';
+// Every player's items seen on the scoreboard, by hero (MatchTracker): cleared at each new match
+const PLAYER_ITEMS_KEY = 'dl_playerItems';
 // First launch done (language and game logs chosen)
 const ONBOARDED_KEY = 'dl_onboarded';
 
@@ -343,6 +353,17 @@ export function App() {
     return v > 0 ? v : null;
   });
   const scoreboardSeenWriteRef = useRef(0);
+  const [playerItems, setPlayerItems] = useState<PlayerItemsMap>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(PLAYER_ITEMS_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  });
+  const storePlayerItems = useCallback((items: PlayerItemsMap) => {
+    setPlayerItems(items);
+    localStorage.setItem(PLAYER_ITEMS_KEY, JSON.stringify(items));
+  }, []);
   const storeScoreboardSeenAt = useCallback((at: number | null) => {
     setScoreboardSeenAt(at);
     if (at) localStorage.setItem(SCOREBOARD_SEEN_KEY, String(at));
@@ -439,6 +460,7 @@ export function App() {
         setMidBoss(JSON.parse(localStorage.getItem(MID_BOSS_KEY) || 'null'));
         const seenAt = Number(localStorage.getItem(SCOREBOARD_SEEN_KEY));
         setScoreboardSeenAt(seenAt > 0 ? seenAt : null);
+        setPlayerItems(JSON.parse(localStorage.getItem(PLAYER_ITEMS_KEY) || '{}'));
         setLockedNext(JSON.parse(localStorage.getItem('dl_lockedNext') || 'null'));
         setInventoryStatus(JSON.parse(localStorage.getItem('dl_inventoryStatus') || 'null'));
       } catch {
@@ -874,11 +896,13 @@ export function App() {
     storeFedEnemies([]);
     storeMidBoss(null);
     storeScoreboardSeenAt(null);
+    trackerRef.current.resetPlayerItems();
+    storePlayerItems({});
     setLaneOverLatched(false);
     // A new match starts from the queue's head, not from the item locked at the end of the last one
     setLockedNext(null);
     localStorage.removeItem('dl_lockedNext');
-  }, [storeFedEnemies, storeMidBoss, storePlanSwaps, storeScoreboardSeenAt, storeSoldItems]);
+  }, [storeFedEnemies, storeMidBoss, storePlanSwaps, storePlayerItems, storeScoreboardSeenAt, storeSoldItems]);
 
   const boardJsonRef = useRef<string>(JSON.stringify(board));
 
@@ -906,6 +930,7 @@ export function App() {
         localStorage.setItem('dl_ownedItems', JSON.stringify(p.ownedItems));
       }
       if (p.soldItems !== undefined) storeSoldItems(p.soldItems);
+      if (update.playerItems) storePlayerItems(update.playerItems);
       setFormatIssue((prev) =>
         update.formatIssue
           ? prev && prev.width === update.formatIssue.width && prev.height === update.formatIssue.height
@@ -921,7 +946,7 @@ export function App() {
         localStorage.setItem(BOARD_KEY, boardJson);
       }
     },
-    [clearOwnedItems, lockHero, storeSoldItems]
+    [clearOwnedItems, lockHero, storePlayerItems, storeSoldItems]
   );
 
 
@@ -2217,6 +2242,30 @@ export function App() {
                               <span className="truncate">{open.ult.name.split('(')[0].trim()}</span>
                             </div>
                           )}
+                          {(() => {
+                            // Its real items, seen on the scoreboard (TAB): the only screen that shows them
+                            const seen = playerItems[open.enemyId];
+                            if (!seen || seen.items.length === 0) {
+                              return <p className="text-small text-ink-faint">⌨ {t('enemies.seenItemsNone')}</p>;
+                            }
+                            return (
+                              <div
+                                className="flex items-center gap-1.5 flex-wrap"
+                                title={t('enemies.seenItemsTitle', Math.floor((nowMs - seen.at) / 60_000))}
+                              >
+                                <span className="text-small font-semibold text-ink-muted shrink-0">{t('enemies.seenItems')}</span>
+                                {seen.items.map((id, i) => {
+                                  const item = ITEMS[id];
+                                  if (!item) return null;
+                                  return (
+                                    <span key={`${id}-${i}`} title={item.name.split('(')[0].trim()}>
+                                      <ItemArtworkIcon itemId={id} category={item.category} size={22} />
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
                           {open.counters.length > 0 ? (
                             <ul className="space-y-1.5">
                               {open.counters.map(({ item, reason }) => {

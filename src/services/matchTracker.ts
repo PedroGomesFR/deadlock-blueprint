@@ -61,8 +61,22 @@ export interface MatchClock {
 /** The match clock at `now`, extrapolated from its last reading. */
 export const clockAt = (clock: MatchClock, now: number) => clock.seconds + Math.max(0, now - clock.at) / 1000;
 
+/**
+ * Items of a player seen on the scoreboard (TAB, also shown while dead), by hero: the only screen where the enemies'
+ * items are visible. `items` in the order the scoreboard lists them (buying order), icons not recognized left out.
+ */
+export interface SeenPlayerItems {
+  ally: boolean;
+  items: string[];
+  unknown: number; // icons on the scoreboard that matched no item
+  at: number; // Date.now() of the reading
+}
+export type PlayerItemsMap = Record<string, SeenPlayerItems>;
+
 export interface MatchUpdate {
   patch: MatchPatch;
+  /** Every player's items seen on the scoreboard, whenever they changed ({} at a new match). */
+  playerItems?: PlayerItemsMap;
   /** Who is dead right now; null once the top bar has not been seen for a while (shop, menus, end of match). */
   board: TeamBoard | null;
   heroLocked?: boolean; // new lock state of my hero
@@ -97,6 +111,9 @@ export const LANE_BY_PAIR: LaneColor[] = ['yellow', 'blue', 'orange'];
 
 // Who is dead is only shown while the top bar was seen this recently: in the shop or the menus it is unknown
 const BOARD_STALE_MS = 15000;
+// Scoreboard: a player's item list is adopted once read the same on 2 scoreboard frames in a row (holding TAB 2 s
+// gives ~6), so a frame of the scoreboard opening or closing is never used
+const SCOREBOARD_SCANS = 2;
 // Top bar OCR (one reading every ~4 s): a reading that disagrees with the current value is only adopted once the next
 // one agrees with it (OCR slip, or a new match / a paused game)
 const CLOCK_TOLERANCE_S = 3;
@@ -217,6 +234,12 @@ export class MatchTracker {
   private formatStabilizer = new StableValue<boolean>(FORMAT_SCANS, (ok) => String(ok));
   private formatSupported = true;
   private deadlockSince: number | null = null;
+  // Items of each scoreboard column (6 allies, 6 enemies), confirmed over SCOREBOARD_SCANS frames, kept by hero
+  private scoreboardStabilizers = Array.from(
+    { length: 12 },
+    () => new StableValue<(string | null)[]>(SCOREBOARD_SCANS, (items) => items.map((id) => id ?? '?').join(' '))
+  );
+  private playerItems: PlayerItemsMap = {};
 
   /** Forgets everything learnt about the owned items (new match, Reset). */
   resetOwned(): void {
@@ -263,6 +286,12 @@ export class MatchTracker {
     }
     if (pending?.value !== value) this.pendingSouls = { value, since: now };
     return null;
+  }
+
+  /** Forgets the players' items seen on the scoreboard (new match, Reset). */
+  resetPlayerItems(): void {
+    this.scoreboardStabilizers.forEach((s) => s.reset());
+    this.playerItems = {};
   }
 
   /** My hero was picked by hand: re-detection starts over. */
@@ -313,6 +342,9 @@ export class MatchTracker {
       this.resetOwned();
       update.clearOwned = true;
       owned = [];
+      // The players' items belong to the match too
+      this.resetPlayerItems();
+      update.playerItems = {};
     };
     const lockHero = (locked: boolean) => {
       heroLocked = locked;
@@ -483,6 +515,34 @@ export class MatchTracker {
         if (!sameList(team, state.teamEnemyIds)) update.patch.teamEnemyIds = team;
         if (update.patch.laneEnemyIds || update.patch.teamEnemyIds) update.changes.push('enemies');
       }
+    }
+
+    // Scoreboard (TAB): every player's items, by the hero voted in each slot. Only from my team's point of view (the
+    // frame's portraits): the death cam's top bar has the killer's team on the left.
+    const boardItems = detection.scoreboardItems;
+    if (
+      detection.scoreboardOpen &&
+      boardItems &&
+      allySlots &&
+      enemySlots &&
+      !this.isFlippedView(allySlots, enemySlots, activeHeroId)
+    ) {
+      let changed = false;
+      boardItems.slice(0, 12).forEach((items, i) => {
+        const stable = this.scoreboardStabilizers[i].push(items);
+        const heroId = i < 6 ? votedAllies[i] : votedEnemies[i - 6];
+        if (!stable || !heroId) return;
+        const known = stable.filter((id): id is string => id !== null);
+        const unknown = stable.length - known.length;
+        // A column read empty (corners missed) never erases a list: items are never all sold at once
+        if (stable.length === 0) return;
+        const previous = this.playerItems[heroId];
+        if (previous && sameList(previous.items, known) && previous.unknown === unknown) return;
+        this.playerItems = { ...this.playerItems, [heroId]: { ally: i < 6, items: known, unknown, at: now } };
+        changed = true;
+        event(`Tableau : ${i < 6 ? 'allié' : 'ennemi'} ${heroId} [${stable.map((id) => id ?? '?').join(', ')}]`);
+      });
+      if (changed) update.playerItems = this.playerItems;
     }
 
     if (!isWatchingOtherHero && detection.detectedSouls !== undefined) {

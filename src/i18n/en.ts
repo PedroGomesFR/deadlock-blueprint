@@ -166,6 +166,10 @@ export const MESSAGES_EN: Messages = {
   'enemies.ult': 'Ult:',
   'enemies.ultTitle': 'Their ultimate (ability 4)',
   'enemies.noCounters': 'No specific counter',
+  'enemies.seenItems': 'Their items',
+  'enemies.seenItemsTitle': (minutes: number) =>
+    minutes < 1 ? 'Seen on the scoreboard (TAB) just now' : `Seen on the scoreboard (TAB) ${minutes} min ago`,
+  'enemies.seenItemsNone': 'Hold TAB to see their items',
   'enemies.dead': 'dead',
   'now.title': 'Now',
   'now.hint':

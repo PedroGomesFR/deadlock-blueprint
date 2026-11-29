@@ -178,6 +178,10 @@ export const MESSAGES_FR = {
   'enemies.ult': 'Ult :',
   'enemies.ultTitle': 'Son ultime (sort 4)',
   'enemies.noCounters': 'Pas de contre particulier',
+  'enemies.seenItems': 'Ses objets',
+  'enemies.seenItemsTitle': (minutes: number) =>
+    minutes < 1 ? "Vus sur le tableau (TAB) à l'instant" : `Vus sur le tableau (TAB) il y a ${minutes} min`,
+  'enemies.seenItemsNone': 'Tiens TAB pour voir ses objets',
   'enemies.dead': 'mort',
   'now.title': 'Maintenant',
   'now.hint':

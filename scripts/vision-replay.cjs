@@ -109,6 +109,7 @@ function report() {
         r.enemySlots
       )}] souls=${r.souls ?? '?'} inv=${r.slots.join(' ')}`
     );
+    if (r.scoreboardItems) r.scoreboardItems.forEach((items, i) => console.log(`    ${i < 6 ? 'A' : 'E'}${(i % 6) + 1} ${items}`));
   }
   const out = option('--out');
   if (out) {

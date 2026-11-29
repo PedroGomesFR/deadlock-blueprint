@@ -213,6 +213,49 @@ describe('who is dead (board)', () => {
   });
 });
 
+describe("players' items (scoreboard)", () => {
+  const EMPTY = times(12, [] as (string | null)[]);
+  /** Scoreboard frame: these items in these columns (index 0-5 allies, 6-11 enemies). */
+  const tab = (columns: Record<number, (string | null)[]>, overrides: Partial<VisionDetectionResult> = {}) =>
+    hud([], {
+      scoreboardOpen: true,
+      scoreboardItems: EMPTY.map((empty, i) => columns[i] ?? empty),
+      ...overrides,
+    });
+  const last = (updates: MatchUpdate[]) => [...updates].reverse().find((u) => u.playerItems)?.playerItems;
+
+  it("keeps each player's items by hero once read the same on 2 scoreboard frames", () => {
+    const board = tab({ 2: ['extra_regen', 'extra_spirit'], 6: ['monster_rounds', null, 'healbane'] });
+    const once = run([...times(6, hud()), board]);
+    expect(last(once.updates)).toBeUndefined();
+    const { updates } = run([...times(6, hud()), board, board]);
+    expect(last(updates)).toEqual({
+      infernus: { ally: true, items: ['extra_regen', 'extra_spirit'], unknown: 0, at: expect.any(Number) },
+      apollo: { ally: false, items: ['monster_rounds', 'healbane'], unknown: 1, at: expect.any(Number) },
+    });
+  });
+
+  it('keeps a list through a column read empty, updates it when the player bought more', () => {
+    const tracker = new MatchTracker();
+    const first = run([...times(6, hud()), ...times(3, tab({ 7: ['extra_charge'] }))], snapshot(), tracker, 0);
+    const empty = run(times(3, tab({})), first.state, tracker, 10_000);
+    expect(empty.updates.some((u) => u.playerItems)).toBe(false);
+    const more = run(times(3, tab({ 7: ['extra_charge', 'healbane'] })), first.state, tracker, 20_000);
+    expect(last(more.updates)?.warden.items).toEqual(['extra_charge', 'healbane']);
+  });
+
+  it("ignores the death cam's scoreboard (teams swapped) and forgets the items at a new match", () => {
+    const tracker = new MatchTracker();
+    const deathCam = tab({ 0: ['healbane'] }, { highlightedHeroId: undefined, allySlots: ENEMIES, enemySlots: ALLIES });
+    const seen = run([...times(6, hud()), ...times(3, tab({ 6: ['healbane'] })), ...times(3, deathCam)], snapshot(), tracker, 0);
+    expect(Object.keys(last(seen.updates)!)).toEqual(['apollo']);
+
+    const other = ['shiv', 'kelvin', 'dynamo', 'ivy', 'lash', 'bebop'];
+    const next = run(times(10, hud([], { enemySlots: other })), seen.state, tracker, 60_000);
+    expect(next.updates.find((u) => u.clearOwned)?.playerItems).toEqual({});
+  });
+});
+
 describe('my souls', () => {
   const souls = (n: number) => hud([], { detectedSouls: n });
 
