@@ -132,11 +132,20 @@ function parseStart(lines: string[]): MatchSnapshot {
 export function parseJournal(text: string): ParsedJournal {
   const lines = text.split(/\r?\n/);
   const scans: JournalScan[] = [];
+  // Scoreboard (TAB) held: "TABLEAU ouvert" ... "TABLEAU fermé" (logs 2.1.4+)
+  let scoreboardOpen = false;
   for (const line of lines) {
+    if (line.includes(' TABLEAU ouvert')) {
+      scoreboardOpen = true;
+      // Written right after the SCAN line of the frame that showed it
+      const last = scans[scans.length - 1];
+      if (last && timeOf(line) - last.t <= 50) last.detection = { ...last.detection, scoreboardOpen };
+    }
+    if (line.includes(' TABLEAU fermé')) scoreboardOpen = false;
     if (!line.includes(' SCAN ')) continue;
     const detection = parseScan(line);
     const t = timeOf(line);
-    if (detection && !Number.isNaN(t)) scans.push({ t, detection });
+    if (detection && !Number.isNaN(t)) scans.push({ t, detection: scoreboardOpen ? { ...detection, scoreboardOpen } : detection });
   }
   return { start: parseStart(lines), scans };
 }

@@ -135,6 +135,40 @@ describe('lineups', () => {
     expect(afterGap.updates.some((u) => u.log.some((l) => l.kind === 'restart'))).toBe(true);
     expect(afterGap.state.ownedItems).toEqual([]);
   });
+
+  /** HUD frames with one top bar reading every 12 scans (~4 s), the clock going on from `fromS`. */
+  const clockFrames = (fromS: number, readings: number, t0: number, enemySlots = ENEMIES, items: string[] = []) =>
+    Array.from({ length: readings }, (_, k) =>
+      times(12, hud(items, { enemySlots, topBar: { clockS: fromS + Math.round(k * 4.2), at: t0 + k * 12 * 350, allySlots: ALLIES, enemySlots } }))
+    ).flat();
+
+  it('detects a new match when the match clock starts over after a gap, even with the same enemies', () => {
+    const tracker = new MatchTracker();
+    const first = run(clockFrames(1800, 4, 0, ENEMIES, ['extra_regen']), snapshot(), tracker, 0);
+    expect(first.state.ownedItems).toEqual(['extra_regen']);
+    // 2 min of end screen and queue, then the same 6 enemies (the same players queued again) at 0:30
+    const t1 = 48 * 350 + 120000;
+    const next = run(clockFrames(30, 4, t1), first.state, tracker, t1);
+    const restart = next.updates.flatMap((u) => u.log).find((l) => l.kind === 'restart');
+    expect(restart?.text).toContain('chrono');
+    expect(next.state.ownedItems).toEqual([]);
+    expect(next.updates.some((u) => u.heroLocked === false)).toBe(true); // re-detected for the new match
+  });
+
+  it('never takes a clock read lower for a new match without a gap (a leading digit dropped: 10:30 read 0:30)', () => {
+    const tracker = new MatchTracker();
+    const first = run(clockFrames(630, 4, 0, ENEMIES, ['extra_regen']), snapshot(), tracker, 0);
+    const misread = run(clockFrames(47, 4, 48 * 350), first.state, tracker, 48 * 350);
+    expect(misread.updates.some((u) => u.clearOwned)).toBe(false);
+  });
+
+  it('a new full lineup with half of the last one in common is a new match (after a gap)', () => {
+    const tracker = new MatchTracker();
+    const first = run(times(10, hud(['extra_regen'])), snapshot({ laneEnemyIds: ['apollo', 'warden'], teamEnemyIds: ['haze', 'paige', 'rat_king', 'wraith'] }), tracker, 0);
+    const half = ['apollo', 'warden', 'paige', 'shiv', 'kelvin', 'dynamo'];
+    const next = run(times(10, hud([], { enemySlots: half })), first.state, tracker, 3500 + 40000);
+    expect(next.updates.some((u) => u.log.some((l) => l.kind === 'restart'))).toBe(true);
+  });
 });
 
 describe('who is dead (board)', () => {
@@ -350,9 +384,59 @@ describe('inventory', () => {
     expect(back.soldItems).toEqual([]);
   });
 
+  it('never takes 3+ items leaving together for a sale (new match missed, someone else\'s inventory)', () => {
+    const items = ['extra_regen', 'extra_spirit', 'healbane', 'titanic_magazine'];
+    const { state, updates } = run([...times(4, hud(items)), ...times(40, hud(['extra_regen']))]);
+    expect(state.ownedItems).toEqual(['extra_regen']);
+    expect(state.soldItems).toEqual([]);
+    expect(updates.flatMap((u) => u.log.map((l) => l.text)).some((t) => t.startsWith('Objets retirés ensemble'))).toBe(true);
+  });
+
+  it('keeps an active item that reads as an empty slot for a few seconds once used (Grit)', () => {
+    const { state } = run([...times(4, hud(['extra_regen', 'grit'])), ...times(12, hud(['extra_regen'])), ...times(4, hud(['extra_regen', 'grit']))]);
+    expect(state.ownedItems.sort()).toEqual(['extra_regen', 'grit']);
+    expect(state.soldItems).toEqual([]);
+    // Sold, another item now in its slot: dropped after ~2 s as usual
+    const sold = run([...times(4, hud(['extra_regen', 'grit'])), ...times(8, hud(['extra_regen', 'extra_spirit']))]);
+    expect(sold.state.ownedItems.sort()).toEqual(['extra_regen', 'extra_spirit']);
+    expect(sold.state.soldItems).toEqual(['grit']);
+  });
+
+  it('an upgrade plus 2 actives on cooldown (unknown slots of their category) drops only the component', () => {
+    const before = ['cultist_sacrifice', 'slowing_hex', 'mystic_vulnerability', 'extra_regen'];
+    const unknown = (slot: string, category: 'weapon' | 'spirit'): InventorySlotReading => ({ slot, state: 'unknown', category, itemId: 'frenzy' });
+    const after = hud(['escalating_exposure', 'extra_regen'], {
+      inventorySlots: [
+        unknown('1.1', 'weapon'),
+        unknown('1.2', 'spirit'),
+        { slot: '1.3', state: 'item', itemId: 'escalating_exposure' },
+        { slot: '1.4', state: 'item', itemId: 'extra_regen' },
+      ],
+      occupiedSlotsCount: 4,
+      unmatchedSlotsCount: 2,
+    });
+    const { state } = run([...times(4, hud(before)), ...times(40, after)]);
+    expect(state.ownedItems.sort()).toEqual(['cultist_sacrifice', 'escalating_exposure', 'extra_regen', 'slowing_hex']);
+    expect(state.soldItems).toEqual([]);
+  });
+
+  it('ignores the inventory while the scoreboard (TAB) hides it', () => {
+    const tab = hud([], {
+      scoreboardOpen: true,
+      occupiedSlotsCount: 1,
+      unmatchedSlotsCount: 1,
+      inventorySlots: [{ slot: '1.2', state: 'unknown', category: 'weapon', itemId: 'frenzy' }],
+    });
+    const { state } = run([...times(4, hud(['extra_regen', 'extra_health', 'monster_rounds'])), ...times(20, tab)]);
+    expect(state.ownedItems.sort()).toEqual(['extra_health', 'extra_regen', 'monster_rounds']);
+  });
+
   it('recognizes a foreign inventory: 2 of my items gone and 2 unknown ones', () => {
     expect(isForeignInventory(['a', 'b', 'c'], ['c', 'x', 'y'], 0)).toBe(true);
     expect(isForeignInventory(['a', 'b', 'c'], ['c', 'x', 'y'], 1)).toBe(false);
+    // 3 new items at once while I own 1 (a teammate's inventory, dead at 7 min); with none, my first purchases
+    expect(isForeignInventory(['improved_spirit'], ['improved_spirit', 'x', 'y', 'z'], 0)).toBe(true);
+    expect(isForeignInventory([], ['x', 'y', 'z'], 0)).toBe(false);
     // An upgrade replaces its component: not foreign
     expect(isForeignInventory(['extra_spirit', 'extra_regen'], ['improved_spirit', 'extra_regen'], 0)).toBe(false);
   });

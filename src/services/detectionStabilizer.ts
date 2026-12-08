@@ -127,7 +127,8 @@ export class ItemAbsence {
     private readonly manyFrom = Infinity
   ) {}
 
-  push(ownedIds: string[], seenIds: string[], unmatchedSlots: number): string[] {
+  /** `slowIds`: items that may vanish for a few seconds while still owned (actives): they wait `requiredWhenMany`. */
+  push(ownedIds: string[], seenIds: string[], unmatchedSlots: number, slowIds?: Set<string>): string[] {
     const seen = new Set(seenIds);
     const missing = ownedIds.filter((id) => !seen.has(id));
     if (missing.length <= unmatchedSlots) {
@@ -140,7 +141,9 @@ export class ItemAbsence {
     }
     this.streaks = next;
     const required = missing.length - unmatchedSlots >= this.manyFrom ? this.requiredWhenMany : this.required;
-    return [...next].filter(([, n]) => n >= required).map(([id]) => id);
+    return [...next]
+      .filter(([id, n]) => n >= (slowIds?.has(id) ? Math.max(required, this.requiredWhenMany) : required))
+      .map(([id]) => id);
   }
 
   reset(): void {

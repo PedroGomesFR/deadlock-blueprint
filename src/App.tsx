@@ -1908,6 +1908,9 @@ export function App() {
                     selected={h.id === myHeroId}
                     selectedClassName="bg-accent-500/25 border-accent-400 text-ink-strong"
                     onClick={() => {
+                      // Another hero = another match: the last one's items would be counted as mine, then all "sold"
+                      // (a recorded game: the new hero's key items never suggested). Mine come back from the scan.
+                      if (h.id !== myHeroId) clearOwnedItems();
                       setMyHeroId(h.id);
                       snapshotRef.current = { ...snapshotRef.current, myHeroId: h.id };
                       lockHero(true); // picked by hand: the scanner no longer changes it this match

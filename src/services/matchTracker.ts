@@ -5,7 +5,7 @@
  *
  * The rules below were tuned on whole recorded games (journal de partie, AGENTS.md § 1): keep their comments.
  */
-import type { LaneColor, LaneMode } from '../data/deadlockData';
+import { ITEMS_DB, type LaneColor, type LaneMode } from '../data/deadlockData';
 import { getComponentIds, InventoryStatus } from './recommendations';
 import { ItemAbsence, ItemConfirmation, SlotVoter, StableValue } from './detectionStabilizer';
 import type { VisionDetectionResult } from './visionScanner';
@@ -93,12 +93,24 @@ export interface MatchUpdate {
 // Above any respawn timer: a "foreign" inventory still on screen after that really is mine (sold + bought)
 const FOREIGN_INVENTORY_MAX_SCANS = 250; // ~90 s
 
+// Sold items: several items leaving within a few seconds is never a sale (one at a time, at the shop) but a new
+// match missed, or someone else's inventory taken for mine (recorded games: 5, 9 and 12 items "sold" at once, the
+// build's key items then never suggested again)
+const SOLD_BURST_MS = 5000;
+const SOLD_BURST_MIN = 3;
+
 // Between two matches there is always longer than this without the top bar or the shop on screen
 export const NEW_MATCH_MIN_GAP_MS = 30000;
 // ...and the new match's lineup is read within its first minutes: later, a lineup change is never a new match.
 // Replay of a recorded game (old scanner, slot order rarely known): its first full lineup came 7.6 min in and
 // wiped the items and unlocked the hero mid-game, which then flipped 3 times on the ability icons.
 const NEW_MATCH_WINDOW_MS = 3 * 60 * 1000;
+// ...or the match clock starts over: back under 3:00, at least 3 min below where the last match's clock would be.
+// The lineup alone missed new matches with 3 of the 6 enemies in common (the same players queued again): the last
+// hero stayed locked, its items owned, then all marked sold (2 recorded games: the new hero's key items never
+// suggested). Only in the window above, so an OCR slip (a dropped leading digit, 10:30 read 0:30) decides nothing.
+const CLOCK_RESTART_MAX_S = 180;
+const CLOCK_RESTART_DROP_S = 180;
 
 // The scanner normalizes 16:9, 16:10, 21:9, 32:9, 4:3, 5:4 and windowed frames onto 1920x1080
 const MIN_ASPECT_RATIO = 1.2; // 5:4 (1.25) and 4:3 (1.33)
@@ -144,8 +156,13 @@ export function isForeignInventory(ownedIds: string[], seenIds: string[], unmatc
     return components.length === 0;
   });
   const missing = ownedIds.filter((id) => !seen.has(id) && !replacedComponents.has(id));
-  return missing.length - unmatchedSlots >= 2 && unexplainedNew.length >= 2;
+  // 3+ new items in one frame are never bought one by one: a teammate's inventory while I own 0-1 items (a recorded
+  // game, dead at 7 min: 3 items added, then "sold"), which the rule above cannot see
+  const manyAppeared = ownedIds.length >= 1 && unexplainedNew.length >= 3;
+  return (missing.length - unmatchedSlots >= 2 && unexplainedNew.length >= 2) || manyAppeared;
 }
+
+const formatClock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const overlap = (a: (string | null | undefined)[], b: (string | null | undefined)[]) =>
   a.filter((id) => id && b.includes(id)).length;
@@ -240,6 +257,13 @@ export class MatchTracker {
     () => new StableValue<(string | null)[]>(SCOREBOARD_SCANS, (items) => items.map((id) => id ?? '?').join(' '))
   );
   private playerItems: PlayerItemsMap = {};
+  // The last confirmed match clock, kept across the gap between two matches (CLOCK_RESTART_*)
+  private lastClock: MatchClock | null = null;
+  private gapSinceClock = false; // a gap without game screens since lastClock (only then can the clock start over)
+  // Items that left the owned list in the last SOLD_BURST_MS, and when
+  private recentGone = new Map<string, number>();
+  // The inventory slot ("1.1".."2.6") each item was last recognized in
+  private lastSlotOf = new Map<string, string>();
 
   /** Forgets everything learnt about the owned items (new match, Reset). */
   resetOwned(): void {
@@ -247,6 +271,8 @@ export class MatchTracker {
     this.itemAbsence.reset();
     this.slotCountsStabilizer.reset();
     this.foreignInventoryStreak = 0;
+    this.recentGone.clear();
+    this.lastSlotOf.clear();
   }
 
   private resetBoard(): void {
@@ -322,6 +348,7 @@ export class MatchTracker {
       if (now - this.lastGameScreenAt >= NEW_MATCH_MIN_GAP_MS) {
         this.newMatchPossible = true;
         this.newMatchUntil = now + NEW_MATCH_WINDOW_MS;
+        this.gapSinceClock = true;
         // A new match may start: its portraits are voted from scratch
         this.allyVoter.reset();
         this.enemyVoter.reset();
@@ -340,6 +367,7 @@ export class MatchTracker {
     let heroLocked = state.heroLocked;
     const clearOwned = () => {
       this.resetOwned();
+      this.lastClock = null; // this match's clock starts from nothing
       update.clearOwned = true;
       owned = [];
       // The players' items belong to the match too
@@ -349,6 +377,14 @@ export class MatchTracker {
     const lockHero = (locked: boolean) => {
       heroLocked = locked;
       update.heroLocked = locked;
+    };
+    const startNewMatch = (why: string) => {
+      update.log.push({ kind: 'restart', text: `Nouvelle partie : ${why} (objets vidés, héros déverrouillé)` });
+      clearOwned();
+      lockHero(false); // my hero is re-detected (and re-locked) for this new match
+      this.heroStabilizer.reset();
+      this.newMatchPossible = false;
+      update.changes.push('newMatch');
     };
 
     // My hero: auto-detected once per match, then locked. While dead (death cam, spectating a teammate)
@@ -422,7 +458,25 @@ export class MatchTracker {
     const topBar = detection.topBar;
     if (topBar && topBar.at > this.lastTopBarAt) {
       this.lastTopBarAt = topBar.at;
-      if (topBar.clockS !== undefined) this.clock.push({ seconds: topBar.clockS, at: topBar.at });
+      if (topBar.clockS !== undefined) {
+        const before = this.clock.value;
+        this.clock.push({ seconds: topBar.clockS, at: topBar.at });
+        const confirmed = this.clock.value;
+        if (confirmed && confirmed !== before) {
+          const previous = this.lastClock;
+          const restarted =
+            previous !== null &&
+            this.gapSinceClock &&
+            now <= this.newMatchUntil &&
+            confirmed.seconds <= CLOCK_RESTART_MAX_S &&
+            clockAt(previous, confirmed.at) - confirmed.seconds >= CLOCK_RESTART_DROP_S;
+          if (restarted) {
+            startNewMatch(`chrono ${formatClock(clockAt(previous, previous.at))} → ${formatClock(confirmed.seconds)}`);
+          }
+          this.lastClock = confirmed;
+          this.gapSinceClock = false;
+        }
+      }
       if (
         topBar.allySouls !== undefined &&
         topBar.enemySouls !== undefined &&
@@ -496,17 +550,13 @@ export class MatchTracker {
       const lineup = [...lane, ...team];
       const common = lineup.filter((id) => previousLineup.has(id)).length;
       if (now > this.newMatchUntil) this.newMatchPossible = false;
-      const isNewMatch =
-        this.newMatchPossible && previousLineup.size > 0 && lineup.length >= 4 && common * 2 < lineup.length;
+      // Half of a full lineup in common is a new match too: the same players often queue again (a recorded game, 3
+      // of 6 in common, was missed). A full lineup voted right after a gap is the new match's.
+      const mostlyNew = common * 2 < lineup.length || (lineup.length === 6 && common * 2 <= lineup.length);
+      const isNewMatch = this.newMatchPossible && previousLineup.size > 0 && lineup.length >= 4 && mostlyNew;
       if (lineup.length >= 4) this.newMatchPossible = false;
       if (isNewMatch) {
-        update.log.push({ kind: 'restart', text: `Nouvelle partie : ennemis [${[...previousLineup].join(',')}] → [${lineup.join(
-          ','
-        )}] (objets vidés, héros déverrouillé)` });
-        clearOwned();
-        lockHero(false); // my hero is re-detected (and re-locked) for this new match
-        this.heroStabilizer.reset();
-        update.changes.push('newMatch');
+        startNewMatch(`ennemis [${[...previousLineup].join(',')}] → [${lineup.join(',')}]`);
       }
       // Within a match, enemies only leave the lineup by dying (unreadable portrait): keep the fuller one,
       // so the counters do not change every time an enemy is dead
@@ -560,7 +610,9 @@ export class MatchTracker {
     //   hand are never removed by the scanner.
     // - frames showing someone else's inventory (another hero on screen, or an inventory that cannot be
     //   mine, like the killer's on the death cam) are ignored altogether.
-    const canReadInventory = isGameScreen && detection.occupiedSlotsCount > 0;
+    // The scoreboard (TAB) hides the inventory: its frames read 0-1 unknown slots, and holding TAB 2 s dropped my
+    // items and "sold" them (recorded game)
+    const canReadInventory = isGameScreen && detection.occupiedSlotsCount > 0 && !detection.scoreboardOpen;
     const scannedOwned = owned.filter((id) => !state.manualOwned.has(id));
     const looksForeign =
       canReadInventory &&
@@ -582,19 +634,60 @@ export class MatchTracker {
     // items, also seen on the frames of the death cam without highlighted portrait, add up to 3 scans
     if (ignoreInventory) this.itemConfirmation.reset();
     const confirmedItemIds =
-      ignoreInventory || !isGameScreen ? [] : this.itemConfirmation.push(detection.detectedOwnedItemIds);
+      ignoreInventory || !isGameScreen || detection.scoreboardOpen
+        ? []
+        : this.itemConfirmation.push(detection.detectedOwnedItemIds);
     // An unrecognized slot (item on cooldown) whose best candidate is one of my items: that item is most likely
     // there. Otherwise a legit removal (upgraded component) plus a cooldown made both items go (game log).
-    const unknownCandidates = (detection.inventorySlots ?? [])
-      .filter((s) => s.state === 'unknown' && s.itemId && scannedOwned.includes(s.itemId))
-      .map((s) => s.itemId!);
+    // Otherwise a missing item of mine of the slot's category, the one last recognized in that slot first: an active
+    // on a long cooldown (Cultist Sacrifice, moved to another slot then best candidate Frenzy for 3 min in a recorded
+    // game, dropped and "sold" when a used Grit left one more item missing than unknown slots).
+    const slots = detection.inventorySlots ?? [];
+    if (canReadInventory && !ignoreInventory) {
+      for (const s of slots) if ((s.state === 'item' || s.state === 'cooldown') && s.itemId) this.lastSlotOf.set(s.itemId, s.slot);
+    }
+    const unknownCandidates: string[] = [];
+    const unknownSlots = slots.filter((s) => s.state === 'unknown');
+    for (const s of unknownSlots) {
+      if (s.itemId && scannedOwned.includes(s.itemId) && !unknownCandidates.includes(s.itemId)) unknownCandidates.push(s.itemId);
+    }
+    for (const s of unknownSlots) {
+      if (s.itemId && unknownCandidates.includes(s.itemId)) continue;
+      const missing = scannedOwned.filter(
+        (id) =>
+          !detection.detectedOwnedItemIds.includes(id) &&
+          !unknownCandidates.includes(id) &&
+          ITEMS_DB[id]?.category === s.category
+      );
+      const pick = missing.find((id) => this.lastSlotOf.get(id) === s.slot) ?? missing.find((id) => ITEMS_DB[id]?.isActive);
+      if (pick) unknownCandidates.push(pick);
+    }
+    // A component consumed by an upgrade I own (or that is on screen) is gone for a known reason: dropped at once and
+    // left out of the absence count. Counted as missing, it plus 2 actives on cooldown outnumbered the 2 unknown slots
+    // and all three were dropped, the actives "sold" (recorded game: Cultist Sacrifice never suggested again).
+    const onScreen = new Set(detection.detectedOwnedItemIds);
+    const consumed = new Set([...owned, ...confirmedItemIds].flatMap((id) => [...getComponentIds(id)]));
+    const upgradedAway =
+      canReadInventory && !ignoreInventory ? scannedOwned.filter((id) => consumed.has(id) && !onScreen.has(id)) : [];
+    // Actives may read as an empty slot for a few seconds once used (Grit: dropped and "sold" 8 times in one game):
+    // they wait as long as a group of missing items, unless another item now sits in their slot (sold, then the slot
+    // reused: a recorded game sold Slowing Hex and the next frames showed another item there)
+    const slotTaken = (id: string) => {
+      const slot = slots.find((s) => s.slot === this.lastSlotOf.get(id));
+      return Boolean(slot && (slot.state === 'item' || slot.state === 'cooldown') && slot.itemId !== id);
+    };
+    const actives = new Set(scannedOwned.filter((id) => ITEMS_DB[id]?.isActive && !slotTaken(id)));
     const goneItemIds =
       canReadInventory && !ignoreInventory
-        ? this.itemAbsence.push(
-            scannedOwned,
-            [...detection.detectedOwnedItemIds, ...unknownCandidates],
-            (detection.unmatchedSlotsCount ?? 0) - unknownCandidates.length
-          )
+        ? [
+            ...upgradedAway,
+            ...this.itemAbsence.push(
+              scannedOwned.filter((id) => !upgradedAway.includes(id)),
+              [...detection.detectedOwnedItemIds, ...unknownCandidates],
+              (detection.unmatchedSlotsCount ?? 0) - unknownCandidates.length,
+              actives
+            ),
+          ]
         : [];
 
     const slotCounts =
@@ -630,9 +723,17 @@ export class MatchTracker {
       // removal), it is no longer sold.
       const previousSold = update.clearOwned ? [] : state.soldItems;
       const kept = new Set([...merged, ...detection.detectedOwnedItemIds]);
-      const consumed = new Set([...kept].flatMap((id) => [...getComponentIds(id)]));
-      const newlySold = goneItemIds.filter((id) => !consumed.has(id) && !previousSold.includes(id));
-      const sold = [...previousSold.filter((id) => !kept.has(id)), ...newlySold];
+      const keptComponents = new Set([...kept].flatMap((id) => [...getComponentIds(id)]));
+      for (const id of goneItemIds) this.recentGone.set(id, now);
+      for (const [id, at] of this.recentGone) if (now - at > SOLD_BURST_MS) this.recentGone.delete(id);
+      const burst = this.recentGone.size >= SOLD_BURST_MIN ? new Set(this.recentGone.keys()) : new Set<string>();
+      if (burst.size > 0 && goneItemIds.length > 0) {
+        event(`Objets retirés ensemble : [${[...burst].join(', ')}] (pas une vente : nouvelle partie ou autre inventaire)`);
+      }
+      const newlySold = goneItemIds.filter(
+        (id) => !keptComponents.has(id) && !consumed.has(id) && !burst.has(id) && !previousSold.includes(id)
+      );
+      const sold = [...previousSold.filter((id) => !kept.has(id) && !burst.has(id)), ...newlySold];
       if (!sameList(sold, previousSold)) {
         update.patch.soldItems = sold;
         if (newlySold.length > 0) event(`Objet(s) vendu(s) : [${newlySold.join(', ')}] (plus proposé(s) cette partie)`);

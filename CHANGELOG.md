@@ -14,6 +14,14 @@
 - **The app reads every player's items on the scoreboard (TAB, also shown while you are dead)**, the only screen where the enemies' items are visible. Each enemy's card under "Counter the enemies" shows the items they had the last time you held TAB. Read on real scoreboards at 1080p and 1440p, and on simulated ultrawide and 16:10 captures. A "Hold TAB 2 s" reminder shows next to the match clock (main window and overlay) when the scoreboard has not been seen for 3 minutes. With game logs on, the app keeps a picture of the scoreboard every 5 s while it is open (`tab_*.jpg`).
 
 ### Fixed
+- **A new match was sometimes missed**, so the last match's items stayed "owned", then all left at once and counted as sold. The app now also sees a new match when the match clock starts over after the end screen or menus (even against the same enemies), and when a full enemy team shares only half its heroes with the last one. Picking another hero by hand clears the items too.
+- **Items you still had were marked as sold**, and never suggested again that match:
+  - an active item on cooldown can look like an empty slot for several seconds (Grit, Ethereal Shift, Cultist Sacrifice): it now waits ~10 s, unless another item has taken its slot;
+  - an unreadable slot now counts as the missing item of the same shop category;
+  - 3 items or more leaving within 5 s (a missed new match, another player's inventory) are never a sale;
+  - a component used by an upgrade is never a sale;
+  - while the scoreboard (TAB) is open, the inventory it hides is no longer read;
+  - a teammate's inventory, seen while watching them, is ignored when 3 unknown items show up at once.
 - **The weekly data update read 40 times less**: one request per hero instead of one per enemy for the items against each enemy (~2.6 GB a week instead of ~104 GB, more than the API's hourly budget).
 - **The weekly data update gave up on a busy API** (2026-11-16): it now waits as long as the API asks (`Retry-After`, or the end of the rate-limit window) before trying again.
 
