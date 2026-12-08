@@ -904,6 +904,33 @@
       }
     },
     {
+      "name": "scoreboard_items_shifted_column_1440p",
+      "description": "Scoreboard of a recorded 2560x1440 game: Deadman Danny's column sits ~5 px lower than the others (each column finds its own first row).",
+      "simulateLayout": { "width": 2560, "height": 1440, "mode": "16:9" },
+      "parts": [
+        { "file": "frames/scoreboard_items_shifted_column_1440p_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_items_shifted_column_1440p_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "restorative_shot close_quarters sprint_boots mystic_reach cultist_sacrifice superior_duration",
+          "extended_magazine extra_regen improved_spirit enduring_speed spirit_lifesteal toxic_bullets",
+          "extra_spirit extra_charge radiant_regeneration",
+          "high_velocity_mag mystic_reach improved_spirit reactive_barrier",
+          "restorative_shot close_quarters rapid_rounds titanic_magazine enduring_speed",
+          "extra_stamina sprint_boots mystic_slow rapid_recharge",
+          "mystic_burst spirit_strike trophy_collector",
+          "mystic_burst mystic_reach titanic_magazine quicksilver_reload",
+          "? mystic_regeneration extra_charge mystic_reach mystic_vulnerability torment_pulse",
+          "? extra_charge extra_spirit melee_lifesteal healing_rite spirit_strike mystic_reach mystic_burst ?",
+          "monster_rounds rapid_rounds titanic_magazine tesla_bullets",
+          "extra_health mystic_reach mystic_burst extra_stamina improved_spirit spirit_sap"
+        ]
+      }
+    },
+    {
       "name": "scoreboard_items_mid_1440p",
       "description": "Scoreboard mid-game, recorded 2560x1440 game: 12 players, active items drawn round with their label.",
       "simulateLayout": { "width": 2560, "height": 1440, "mode": "16:9" },

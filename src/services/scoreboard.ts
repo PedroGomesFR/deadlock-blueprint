@@ -343,6 +343,47 @@ function findFirstRowY(data: Uint8ClampedArray, width: number, columnsX: number[
   return bestY;
 }
 
+// A column can sit a few pixels lower than the others (Deadman Danny's in a 2560x1440 game: 4-5 px at 1080p, every
+// icon of his read as unknown): each column looks for its own top edge this close to the board's
+const COLUMN_ROW_SHIFT_MAX = 8;
+
+/** The first row of one player's column: the board's, unless this column's own icon top edge is clearly elsewhere. */
+function columnFirstRowY(data: Uint8ClampedArray, width: number, x0: number, regionY: number, boardY: number): number {
+  const edgeAt = (y: number) => {
+    let edge = 0;
+    for (let c = 0; c < 2; c++) {
+      const x = Math.round(x0 + c * SCOREBOARD_TILE_PITCH_X);
+      let rise = 0;
+      for (let dx = 3; dx < 23; dx++) {
+        const i = ((y - regionY) * width + x + dx) * 4;
+        const j = i - width * 4;
+        rise +=
+          0.299 * (data[i] - data[j]) + 0.587 * (data[i + 1] - data[j + 1]) + 0.114 * (data[i + 2] - data[j + 2]);
+      }
+      edge += Math.max(0, rise / 20);
+    }
+    return edge;
+  };
+  const minY = Math.max(SCOREBOARD_ITEMS_REGION.y + 1, boardY - COLUMN_ROW_SHIFT_MAX);
+  // The 6th row must stay inside the region
+  const lastRowSpan = (SCOREBOARD_ROWS - 1) * SCOREBOARD_ROW_PITCH + SCOREBOARD_TILE_SIZE + 2;
+  const maxY = Math.min(
+    Math.floor(SCOREBOARD_ITEMS_REGION.y + SCOREBOARD_ITEMS_REGION.h - lastRowSpan),
+    boardY + COLUMN_ROW_SHIFT_MAX
+  );
+  let bestY = boardY;
+  let bestEdge = edgeAt(boardY);
+  for (let y = minY; y <= maxY; y++) {
+    const edge = edgeAt(y);
+    if (edge > bestEdge) {
+      bestEdge = edge;
+      bestY = y;
+    }
+  }
+  // The board's row wins unless this column's edge is much stronger elsewhere (a column without items has none)
+  return bestEdge > 1.5 * edgeAt(boardY) + 4 ? bestY : boardY;
+}
+
 /**
  * Reads every player's items in `data`, the RGBA pixels of SCOREBOARD_ITEMS_REGION on the 1080p frame (only when
  * the scoreboard is open: readScoreboardCorners).
@@ -354,9 +395,10 @@ export function readScoreboardItems(data: Uint8ClampedArray, templates: Scoreboa
   const firstRowY = findFirstRowY(data, width, columnsX, region.y);
   const players = columnsX.map((x0) => {
     const tiles: ScoreboardItemTile[] = [];
+    const columnY = columnFirstRowY(data, width, x0, region.y, firstRowY);
     for (let t = 0; t < SCOREBOARD_ROWS * 2; t++) {
       const x = x0 + (t % 2) * SCOREBOARD_TILE_PITCH_X;
-      const y = firstRowY - region.y + Math.floor(t / 2) * SCOREBOARD_ROW_PITCH;
+      const y = columnY - region.y + Math.floor(t / 2) * SCOREBOARD_ROW_PITCH;
       const category = tileCategory(data, width, x, y);
       if (!category) break; // items are packed: the first empty tile ends the list
       const tile = areaSampleRgb(data, width, x, y, SCOREBOARD_TILE_SIZE, N);

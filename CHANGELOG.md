@@ -22,6 +22,7 @@
   - a component used by an upgrade is never a sale;
   - while the scoreboard (TAB) is open, the inventory it hides is no longer read;
   - a teammate's inventory, seen while watching them, is ignored when 3 unknown items show up at once.
+- **A scoreboard column drawn lower than the others was not read** (Deadman Danny's items in a 1440p match): each column's first row is now found on its own.
 - **The weekly data update read 40 times less**: one request per hero instead of one per enemy for the items against each enemy (~2.6 GB a week instead of ~104 GB, more than the API's hourly budget).
 - **The weekly data update gave up on a busy API** (2026-11-16): it now waits as long as the API asks (`Retry-After`, or the end of the rate-limit window) before trying again.
 
