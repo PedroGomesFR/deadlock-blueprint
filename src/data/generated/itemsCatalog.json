@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-23T16:40:42.226Z",
+  "generatedAt": "2026-12-08T21:03:15.783Z",
   "items": {
     "extended_magazine": {
       "id": "extended_magazine",
@@ -551,9 +551,9 @@
       "descriptionFr": "Vous infligez des dégâts des armes bonus quand vous attaquez une cible au-delà de la distance minimale.",
       "descriptionEn": "Deal additional Weapon Damage when beyond a minimum distance from your target.",
       "descriptionIt": "Infliggi danni da arma aggiuntivi quando ti trovi oltre una distanza minima dal tuo bersaglio.",
-      "statsFr": ["+20% Portée de réduction des dégâts", "+25% Zoom de l'arme", "+60% Vitesse des balles", "+10% Dégâts des armes"],
-      "statsEn": ["+20% Weapon Fall-off Range", "+25% Weapon Zoom", "+60% Bullet Velocity", "+10% Weapon Damage"],
-      "statsIt": ["+20% Distanza di attenuazione dei danni", "+25% Zoom dell'arma", "+60% Velocità balistica", "+10% Danni da arma"],
+      "statsFr": ["+18% Portée de réduction des dégâts", "+25% Zoom de l'arme", "+60% Vitesse des balles", "+10% Dégâts des armes"],
+      "statsEn": ["+18% Weapon Fall-off Range", "+25% Weapon Zoom", "+60% Bullet Velocity", "+10% Weapon Damage"],
+      "statsIt": ["+18% Distanza di attenuazione dei danni", "+25% Zoom dell'arma", "+60% Velocità balistica", "+10% Danni da arma"],
       "shopImage": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/weapon/sharp_shooter.png",
       "icon": "./icons/items/api/sharpshooter.png",
       "legacyIcon": "./icons/items/sharpshooter.png"
@@ -812,9 +812,9 @@
       "descriptionFr": "Supprime tous les effets négatifs non ultimes qui vous affectent. Lors d'une suppression, vous récupérez des PV et obtenez un bonus de vitesse de déplacement. N'est pas utilisable en cas d'étourdissement ou d'endormissem",
       "descriptionEn": "Purge all non-ultimate negative effects currently applied to you. If any effects were removed, heal yourself and gain a move speed bonus. Cannot be used while Stunned or Slept.",
       "descriptionIt": "Elimina tutti gli effetti negativi non della ultimate attualmente applicati su di te. Se vengono rimossi degli effetti, guarisci e ottieni velocità di movimento bonus. Non può essere usata mentre hai subito uno stordimen",
-      "statsFr": ["+10% Résistance spirituelle", "45s Temps de récupération", "3s Durée de l'effet positif"],
-      "statsEn": ["+10% Spirit Resist", "45s Cooldown", "3s Buff Duration"],
-      "statsIt": ["+10% Resistenza spirituale", "45s Tempo di ricarica", "3s Durata buff"],
+      "statsFr": ["+10% Résistance spirituelle", "52s Temps de récupération", "3s Durée de l'effet positif"],
+      "statsEn": ["+10% Spirit Resist", "52s Cooldown", "3s Buff Duration"],
+      "statsIt": ["+10% Resistenza spirituale", "52s Tempo di ricarica", "3s Durata buff"],
       "shopImage": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/debuff_remover.png",
       "icon": "./icons/items/api/debuff_remover.png",
       "legacyIcon": "./icons/items/debuff_remover.png"
@@ -1994,9 +1994,9 @@
       "descriptionFr": "",
       "descriptionEn": "",
       "descriptionIt": "",
-      "statsFr": ["+200 PV bonus", "+15% Résistance aux balles", "90s Temps de récupération", "-60% Réduction des dégâts", "-60% Soins reçus"],
-      "statsEn": ["+200 Bonus Health", "+15% Bullet Resist", "90s Cooldown", "-60% Damage Reduction", "-60% Incoming Healing"],
-      "statsIt": ["+200 PS bonus", "+15% Resistenza balistica", "90s Tempo di ricarica", "-60% Riduzione dei danni", "-60% Guarigione ricevuta"],
+      "statsFr": ["+200 PV bonus", "+15% Résistance aux balles", "105s Temps de récupération", "-60% Réduction des dégâts", "-60% Soins reçus"],
+      "statsEn": ["+200 Bonus Health", "+15% Bullet Resist", "105s Cooldown", "-60% Damage Reduction", "-60% Incoming Healing"],
+      "statsIt": ["+200 PS bonus", "+15% Resistenza balistica", "105s Tempo di ricarica", "-60% Riduzione dei danni", "-60% Guarigione ricevuta"],
       "shopImage": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/cheat_death.png",
       "icon": "./icons/items/api/cheat_death.png"
     },
@@ -3062,9 +3062,9 @@
       "descriptionFr": "L'infliction de dégâts spirituels considérables sur une cible ennemie à moins de 5 s d'intervalle provoque une explosion qui la blesse et la brule davantage. Elle subit des dégâts au fil du temps et reçoit moins de soins",
       "descriptionEn": "Dealing significant spirit damage to an enemy within 5s causes an explosion dealing damage and a burn to that enemy. While burning, enemies take damage over time and receive reduced healing.The cooldown is per enemy, so ",
       "descriptionIt": "Infliggere danni spirituali significativi a un nemico entro 5 s provoca un'esplosione che infligge danni e ustioni a quel nemico. Mentre bruciano, i nemici subiscono danni nel tempo e sono soggetti a guarigione ridotta.I",
-      "statsFr": ["+6% Portée de capacité", "20s Durée de l'immunité", "8s Durée de l'effet négatif", "-70% Soins reçus"],
-      "statsEn": ["+6% Ability Range", "20s Immunity Duration", "8s Debuff Duration", "-70% Incoming Healing"],
-      "statsIt": ["+6% Gittata delle abilità", "20s Durata dell'immunità", "8s Durata debuff", "-70% Guarigione ricevuta"],
+      "statsFr": ["+6% Portée de capacité", "20s Durée de l'immunité", "7s Durée de l'effet négatif", "-70% Soins reçus"],
+      "statsEn": ["+6% Ability Range", "20s Immunity Duration", "7s Debuff Duration", "-70% Incoming Healing"],
+      "statsIt": ["+6% Gittata delle abilità", "20s Durata dell'immunità", "7s Durata debuff", "-70% Guarigione ricevuta"],
       "shopImage": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/spirit/spirit_burn.png",
       "icon": "./icons/items/api/spirit_burn.png"
     },
