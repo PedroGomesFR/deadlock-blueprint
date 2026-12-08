@@ -1,6 +1,15 @@
 import Tesseract from 'tesseract.js';
 import { HEROES_DB, ITEMS_DB, ItemCategory, LaneColor } from '../data/deadlockData';
 import officialIconsMap from '../data/officialIconsMap.json';
+import {
+  readScoreboardCorners,
+  readScoreboardItems,
+  SCOREBOARD_ITEMS_REGION,
+  SCOREBOARD_MIN_PLAYERS,
+  SCOREBOARD_REGION,
+  scoreboardTemplate,
+  type ScoreboardTemplate,
+} from './scoreboard';
 
 export interface VisionDetectionResult {
   detectedHeroId?: string;
@@ -16,6 +25,10 @@ export interface VisionDetectionResult {
   lockedSlotsCount?: number; // inventory slots still locked (padlock icon)
   hudVisible?: boolean; // in-game top bar (team score boxes) visible
   shopOpen?: boolean; // shop (B) open: inventory and souls read at their shop position
+  scoreboardOpen?: boolean; // scoreboard (TAB, or while dead) open: every player's items under the top bar
+  // Items of each player on the scoreboard (6 allies then 6 enemies, portrait order), null for an icon matched to
+  // no item; set only while the scoreboard is open
+  scoreboardItems?: (string | null)[][];
   inventorySlots?: InventorySlotReading[]; // what each of the 12 slots looked like (game log, diagnostics)
   highlightedHeroId?: string; // hero of the highlighted (own) portrait in the top bar
   abilityHeroId?: string; // hero matched by the ability icons (less reliable, cooldown numbers fool it)
@@ -150,6 +163,7 @@ interface ItemIconTemplate {
   itemName: string;
   category: ItemCategory;
   rgba: Uint8ClampedArray; // 20x20 RGBA
+  board: ScoreboardTemplate; // the same icon for the scoreboard's smaller tiles
 }
 
 let cachedPortraitTemplates: HeroPortraitTemplate[] | null = null;
@@ -714,7 +728,7 @@ async function getItemTemplates(): Promise<ItemIconTemplate[]> {
   if (cachedItemTemplates) return cachedItemTemplates;
   const templates: ItemIconTemplate[] = [];
 
-  const loadTemplate = (itemId: string, itemName: string, category: ItemCategory, src: string) =>
+  const loadTemplate = (itemId: string, itemName: string, category: ItemCategory, active: boolean, src: string) =>
     new Promise<void>((resolve) => {
       const img = new Image();
       img.onload = () => {
@@ -724,11 +738,13 @@ async function getItemTemplates(): Promise<ItemIconTemplate[]> {
         const ctx = c.getContext('2d', { willReadFrequently: true });
         if (ctx && c.width > 0 && c.height > 0) {
           ctx.drawImage(img, 0, 0);
+          const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
           templates.push({
             itemId,
             itemName,
             category,
-            rgba: areaDownsample(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height),
+            rgba: areaDownsample(pixels, c.width, c.height),
+            board: scoreboardTemplate(itemId, category, active, pixels, c.width, c.height),
           });
         }
         resolve();
@@ -746,7 +762,7 @@ async function getItemTemplates(): Promise<ItemIconTemplate[]> {
     const iconKey = ITEM_ID_TO_ICON_KEY[item.id];
     const src = item.icon || item.legacyIcon || (iconKey ? ITEM_ICONS[iconKey] : undefined);
     if (!src) return Promise.resolve();
-    return loadTemplate(item.id, item.name.split('(')[0].trim(), item.category, src);
+    return loadTemplate(item.id, item.name.split('(')[0].trim(), item.category, Boolean(item.isActive), src);
   });
 
   await Promise.all(tasks);
@@ -900,12 +916,22 @@ function buildHudCandidates(rawW: number, rawH: number): HudLayout[] {
   return list;
 }
 
-function drawTopBarZone(img: HTMLImageElement | ImageBitmap, ctx: CanvasRenderingContext2D, l: HudLayout): void {
+// The top bar and, under it, the scoreboard (TAB, scoreboard.ts): its columns are under the portraits, laid out like
+// the top bar (centred, same scale). Probing a layout only needs the top bar.
+const TOP_BAR_ZONE_H = 160;
+const TOP_CENTRE_ZONE_H = 580;
+
+function drawTopBarZone(
+  img: HTMLImageElement | ImageBitmap,
+  ctx: CanvasRenderingContext2D,
+  l: HudLayout,
+  height = TOP_BAR_ZONE_H
+): void {
   const srcX = l.vx + l.vw / 2 - 960 * l.scaleX;
   const srcY = l.vy;
   const srcW = 1920 * l.scaleX;
-  const srcH = 160 * l.scaleY;
-  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, 1920, 160);
+  const srcH = height * l.scaleY;
+  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, 1920, height);
 }
 
 function drawHudLayout(img: HTMLImageElement | ImageBitmap, ctx: CanvasRenderingContext2D, l: HudLayout): void {
@@ -927,7 +953,7 @@ function drawHudLayout(img: HTMLImageElement | ImageBitmap, ctx: CanvasRendering
   }
   // Base viewport fill, then exact Panorama UI placement for the 3 HUD zones (top bar, bottom-left, bottom-center)
   ctx.drawImage(img, l.vx, l.vy, l.vw, l.vh, 0, 0, 1920, 1080);
-  drawTopBarZone(img, ctx, l);
+  drawTopBarZone(img, ctx, l, TOP_CENTRE_ZONE_H);
   ctx.drawImage(
     img,
     l.vx + l.leftHudOffsetX,
@@ -2160,6 +2186,42 @@ export async function analyzeDeadlockScreen(
         }
       }
 
+      // 3B. SCOREBOARD (TAB, or on its own while dead): the players' item grids under the top bar (scoreboard.ts)
+      let scoreboardOpen = false;
+      let scoreboardItems: (string | null)[][] | undefined;
+      if (isDeadlockTopBarVisible && !isShopOpen) {
+        const r = SCOREBOARD_REGION;
+        const board = readScoreboardCorners(fullCtx.getImageData(r.x, r.y, r.w, r.h).data);
+        scoreboardOpen = board.players >= SCOREBOARD_MIN_PLAYERS;
+        if (board.players >= 4) {
+          debugLogs.push(
+            `Tableau TAB : ${board.players}/12 joueurs avec objets (décalage ${board.dy >= 0 ? '+' : ''}${board.dy}) ${
+              scoreboardOpen ? 'ouvert' : 'non'
+            } : ${board.corners.join(' ')}`
+          );
+        }
+        if (scoreboardOpen) {
+          const ir = SCOREBOARD_ITEMS_REGION;
+          const items = readScoreboardItems(
+            fullCtx.getImageData(ir.x, ir.y, ir.w, ir.h).data,
+            itemTemplates.map((t) => t.board)
+          );
+          scoreboardItems = items.players.map((tiles) => tiles.map((t) => t.itemId));
+          const name = (id: string | undefined) => (id ? ITEMS_DB[id]?.nameEn ?? id : '?');
+          items.players.forEach((tiles, i) => {
+            const who = i < 6 ? `allié ${i + 1}` : `ennemi ${i - 5}`;
+            const list = tiles
+              .map((t) =>
+                t.itemId
+                  ? `${name(t.itemId)} ${t.error.toFixed(0)}`
+                  : `?${name(t.bestId)} ${t.error.toFixed(0)}/${name(t.secondId)} ${(t.secondError ?? 0).toFixed(0)}`
+              )
+              .join(', ');
+            debugLogs.push(`Tableau ${who} (1re ligne y=${items.firstRowY}) : ${list || 'aucun objet'}`);
+          });
+        }
+      }
+
       // 4. NON-BLOCKING TOP BAR OCR: match clock and team souls, every few seconds while the top bar is visible
       const frameAllySlots = allyHeroesBySlot.map((id, i) => (allyDead[i] || allyCritical[i] ? null : id));
       const frameEnemySlots = enemyHeroesBySlot.map((id, i) => (enemyDead[i] || enemyCritical[i] ? null : id));
@@ -2240,6 +2302,8 @@ export async function analyzeDeadlockScreen(
         lockedSlotsCount,
         hudVisible: isDeadlockTopBarVisible,
         shopOpen: isShopOpen,
+        scoreboardOpen,
+        scoreboardItems,
         inventorySlots: slotReadings,
         highlightedHeroId,
         abilityHeroId: abilityDetectedHeroId,

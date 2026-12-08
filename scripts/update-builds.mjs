@@ -9,7 +9,8 @@
 //                                           meilleur build publié (meilleur taux de victoire), ordre des sorts, et
 //                                           stats de chaque objet (taux d'achat, de victoire, moment d'achat),
 //                                           matchups contre chaque héros, duos de lane, objets qui gagnent contre
-//                                           chaque héros
+//                                           chaque héros, taux de victoire corrigé de chaque objet par phase de
+//                                           partie (phaseStats)
 //   public/icons/items/api/<id>.png       — icônes officielles (jamais d'écrasement des PNG existants)
 //   public/icons/abilities/api/<héros>_<touche>.png — icônes officielles des sorts (idem)
 //
@@ -17,7 +18,8 @@
 // main : SCHEMA_VERSION doit changer dès que leur forme change d'une façon que les versions déjà installées ne
 // comprennent pas (champ renommé, retiré ou de type différent). Un champ en plus, que les anciennes versions ignorent
 // (nameIt…), ne la change pas : la changer couperait ces versions des données de la semaine.
-// `--check` valide les fichiers existants sans rien télécharger (CI).
+// `--check` valide les fichiers existants sans rien télécharger (CI). `--pairs-only` ne recalcule que les matchups et
+// les objets contre chaque ennemi sur les fichiers existants.
 
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -45,11 +47,21 @@ const ANALYTICS_DELAY_MS = 350; // limite API : 200 requêtes / minute sur /v1/a
 // Matchups, duos de lane et objets contre chaque héros : un seul palier pour toutes les paires (Oracle+ : médiane de
 // 1 442 parties par paire en lane, 90 % des paires ≥ 565, 728 par duo, mesuré en octobre 2026)
 const MATCHUP_BADGE = 81;
-const COUNTER_ITEM_SMOOTHING = 300; // parties « fictives » sans effet propre à l'ennemi (lissage bayésien)
 const COUNTER_ITEM_MIN_MATCHES = 150;
 const COUNTER_ITEM_MIN_PICK = 0.05; // part des parties contre l'ennemi où l'objet est acheté
 const COUNTER_ITEM_MIN_LIFT = 0.01; // +1 point de victoire de plus que d'habitude
 const COUNTER_ITEMS_PER_ENEMY = 3;
+// Objets contre chaque ennemi (enemyItemLifts) : l'effet d'un objet contre un ennemi, tous héros confondus, lissé
+// (parties « fictives » sans effet), puis celui du héros, lissé vers cet effet commun
+const ENEMY_ITEM_POOL_SMOOTHING = 300;
+const ENEMY_ITEM_PAIR_SMOOTHING = 300;
+const ENEMY_ITEM_MIN_HERO_MATCHES = 300; // le héros achète l'objet dans au moins ce nombre de parties
+const ENEMY_ITEM_MIN_LIFT = 0.01; // ±1 point : en dessous, l'objet ne fait rien de particulier contre l'ennemi
+const ENEMY_ITEM_MIN_PICK = 0.05; // seulement les objets que le héros achète vraiment (candidats du planificateur)
+// Phases de la partie (bornes de l'API item-flow-stats) : un objet est comparé à ceux achetés au même moment
+const phaseOfTime = (s) => (s < 540 ? 0 : s < 1200 ? 1 : s < 1800 ? 2 : 3);
+// Statistiques par phase de partie (item-flow-stats) : parties minimum pour garder un objet dans une phase
+const PHASE_MIN_MATCHES = 100;
 
 // Correspondance ids locaux historiques -> class_name Valve (stable même quand l'objet est renommé).
 const LOCAL_ID_BY_CLASS = {
@@ -169,13 +181,37 @@ function statLines(it) {
 }
 
 let lastAnalyticsCall = 0;
+// Megabytes the analytics queries read (X-CH-Read-Compressed-Bytes): deadlock-api.com charges them against a budget of
+// 26,000 MB per minute and 65,000 MB per hour per IP. A whole update reads more than an hour's budget since the phase
+// statistics (44 more requests, ~250 MB each, November 2026): it then waits for the budget to come back.
+let analyticsMb = 0;
+const MAX_RETRY_WAIT_S = 65 * 60;
+// Total wait for the rate-limit budget over a whole run (the job then fails instead of hanging)
+const MAX_RATE_LIMIT_WAIT_S = 90 * 60;
+let rateLimitWaitS = 0;
+
+/**
+ * How long to wait before retrying: the API's `Retry-After` (a 504 fails again at once for a few minutes, a busy
+ * queue answers 503), or the end of the rate-limit window when the budget is spent (429, `RateLimit-Reset`).
+ * The update failed on 2026-11-16 retrying a 504 after 3 to 12 s, while it kept failing for minutes.
+ */
+function retryDelayS(res, attempt) {
+  const retryAfter = Number(res.headers.get('retry-after'));
+  const reset = Number(res.headers.get('ratelimit-reset'));
+  let seconds = res.status === 429 ? 15 : 3 * attempt;
+  if (Number.isFinite(retryAfter) && retryAfter > 0) seconds = retryAfter;
+  else if (res.status === 429 && res.headers.get('ratelimit-remaining') === '0' && reset > 0) seconds = reset;
+  return Math.min(seconds, MAX_RETRY_WAIT_S) + 1;
+}
 
 async function fetchJson(urlPath, params = {}, { analytics = false } = {}) {
   const url = new URL(urlPath, API);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
-  for (let attempt = 1; attempt <= 5; attempt++) {
+  // A spent budget (429) is not a failed attempt: it frees up bit by bit as the costs of the last hour leave the
+  // window, the API asking to retry every 1-2 min. Only the run's total wait for it is capped.
+  for (let attempt = 1; attempt <= 5; ) {
     if (analytics) {
       const wait = lastAnalyticsCall + ANALYTICS_DELAY_MS - Date.now();
       if (wait > 0) await sleep(wait);
@@ -186,15 +222,25 @@ async function fetchJson(urlPath, params = {}, { analytics = false } = {}) {
       res = await fetch(url, { headers: { Accept: 'application/json' } });
     } catch (err) {
       if (attempt === 5) throw new Error(`Réseau indisponible pour ${url} : ${err.message}`);
-      await sleep(2000 * attempt);
+      await sleep(2000 * attempt++);
       continue;
     }
     if (res.status === 429 || res.status >= 500) {
-      if (attempt === 5) throw new Error(`HTTP ${res.status} pour ${url}`);
-      await sleep(res.status === 429 ? 15000 : 3000 * attempt);
+      const seconds = retryDelayS(res, attempt);
+      if (res.status === 429 && rateLimitWaitS + seconds <= MAX_RATE_LIMIT_WAIT_S) {
+        if (rateLimitWaitS === 0 || seconds > 60) console.log(`  ⏳ Quota de l'API atteint : nouvel essai dans ${Math.ceil(seconds / 60)} min…`);
+        rateLimitWaitS += seconds;
+        await sleep(seconds * 1000);
+        continue;
+      }
+      if (attempt === 5 || res.status === 429) throw new Error(`HTTP ${res.status} pour ${url}`);
+      if (seconds > 60) console.log(`  ⏳ HTTP ${res.status} : nouvel essai dans ${Math.ceil(seconds / 60)} min…`);
+      attempt++;
+      await sleep(seconds * 1000);
       continue;
     }
     if (!res.ok) throw new Error(`HTTP ${res.status} pour ${url}`);
+    analyticsMb += Number(res.headers.get('x-ch-read-compressed-bytes') || 0) / 1e6;
     return res.json();
   }
   throw new Error(`Échec : ${url}`);
@@ -347,6 +393,47 @@ function compactItemStats(rows) {
     out[r.item.id] = [Math.round(r.pick * 1000) / 1000, Math.round(r.wr * 1000) / 1000, Math.round(r.buy)];
   }
   return out;
+}
+
+/**
+ * Win rate of each item by the game phase it was bought in (item-flow-stats: fixed phases 0-9, 9-20, 20-30 and 30+
+ * min), as `adjusted_win_rate`: standardized to the phase's net-worth-at-buy distribution. The raw win rate is
+ * confounded by wealth: players already ahead buy their items sooner and win more (Infernus, Oracle+, 20-30 min:
+ * Boundless Spirit 54.5 % raw, 50.8 % adjusted; Toxic Bullets 43.2 % raw, 46.9 % adjusted).
+ *   phaseWinRates: [phase 0..3] -> mean adjusted win rate of the hero's items bought in that phase (weighted by games)
+ *   phaseStats:    itemId -> [win rate, games] for phase 0, then 1, 2, 3 (0, 0 when bought in fewer than
+ *                  PHASE_MIN_MATCHES games in that phase). The application smooths them (src/data/itemPhaseStats.ts).
+ * Optional fields (added after 2.1.4): a failed request only leaves them out for that hero.
+ */
+async function phaseStatsFor(heroApiId, filters, catalog) {
+  let flow;
+  try {
+    flow = await fetchJson(
+      '/v1/analytics/item-flow-stats',
+      { ...filters, hero_ids: heroApiId, min_matches: PHASE_MIN_MATCHES },
+      { analytics: true }
+    );
+  } catch (err) {
+    console.log(`  ⚠ statistiques par phase indisponibles pour le héros ${heroApiId} : ${err.message}`);
+    return {};
+  }
+  const nodes = (flow?.nodes || []).filter(
+    (n) => catalog.byApiId.has(n.item_id) && n.column >= 0 && n.column <= 3 && n.matches >= PHASE_MIN_MATCHES && Number.isFinite(n.adjusted_win_rate)
+  );
+  if (nodes.length === 0) return {};
+  const phaseWinRates = [0, 1, 2, 3].map((column) => {
+    const inPhase = nodes.filter((n) => n.column === column);
+    const games = inPhase.reduce((sum, n) => sum + n.matches, 0);
+    return games > 0 ? round3(inPhase.reduce((sum, n) => sum + n.adjusted_win_rate * n.matches, 0) / games) : 0;
+  });
+  const phaseStats = {};
+  for (const n of nodes) {
+    const id = catalog.byApiId.get(n.item_id).id;
+    const row = (phaseStats[id] ??= [0, 0, 0, 0, 0, 0, 0, 0]);
+    row[n.column * 2] = round3(n.adjusted_win_rate);
+    row[n.column * 2 + 1] = n.matches;
+  }
+  return { phaseWinRates, phaseStats };
 }
 
 /** Build « Méta » : objets les plus achetés par les joueurs du rang choisi, triés par moment d'achat moyen. */
@@ -524,29 +611,141 @@ function addMatchups(heroes, localIdByApiId, laneCounters, gameCounters, laneDuo
 }
 
 /**
- * Items that win more than usual for a hero when a given enemy is on the other team:
- * hero.counterItems[enemy] = [[itemId, lift], ...] (best first, lift in win-rate points, 0.031 = +3.1).
+ * Items against each enemy, from one call per hero (item-stats, bucket = enemy hero): for every pair of heroes, the
+ * games where the hero bought the item with that enemy on the other team.
  *
- * Late items win more in any game (long games are won by whoever is ahead), and a hero that loses to an enemy loses
- * with every item. So an item is compared with what it would do against this enemy if it had no special effect: its
- * usual win rate on the hero, shifted by how much better or worse the hero does against the enemy. Its win rate
- * against the enemy is smoothed towards that expectation (COUNTER_ITEM_SMOOTHING games), so rare items need many
- * games to stand out.
+ * Late items win more in any game, and a hero that loses to an enemy loses with every item. So an item is compared
+ * with what it would do against this enemy without any special effect: its usual win rate on the hero (all enemies
+ * together: every game counts once per enemy, so the ratio is the hero's usual one), shifted by how much better or
+ * worse the hero does against the enemy (the real matchup).
+ *
+ * One pair alone is mostly noise (Infernus against Lady Geist, Oracle+, 30 days: 8 of 114 item × phase cells beyond
+ * 2 standard errors, about what chance gives), but the same enemy across all heroes is not (29 of 477 cells beyond
+ * 2.5 standard errors against about 6 by chance: Extra Regen +4.2 points against Lady Geist, Healbane +0.3). So:
+ *   1. the item's effect against the enemy, all heroes together, smoothed (ENEMY_ITEM_POOL_SMOOTHING games);
+ *   2. the hero's own effect, smoothed towards that common one (ENEMY_ITEM_PAIR_SMOOTHING games): a pair departs
+ *      from it only on many games. An item the hero buys but rarely against this enemy gets the common effect.
+ * Both compare an item with the items bought at the same time of the game against that enemy: an enemy strong early
+ * and weak late made every late item look good against it (Lady Geist's opponents, all heroes: −5.9 points before
+ * 9 min, −6.0 at 9-20, −5.2 at 20-30, −0.7 after 30: Juggernaut, Silencer and Armor Piercer topped Infernus' list).
+ * Only the items the hero buys in 5 %+ of its games are kept (the planner's candidates and the counters): with every
+ * item the file was 3 times larger, and the app caches it in localStorage.
+ *
+ * hero.enemyItemLifts[enemy] = [[itemId, lift], ...], |lift| ≥ 1 point, best first (0.031 = +3.1 points).
+ * hero.counterItems[enemy]   = its 3 best items bought in 5 %+ of the games against the enemy, +1 point or more
+ *                              (the field 2.0.0+ versions read).
+ * This used one call per enemy (bucket = buyer hero, ~2.4 GB read each, ~104 GB a week, more than the hourly
+ * budget); one call per hero reads ~60 MB (2.6 GB a week), same numbers.
  */
-function counterItemsFor(heroApiId, enemyRows, baselineRows, heroWinRate, matchupWinRate, catalog) {
-  const baseline = new Map(baselineRows.map((r) => [r.item_id, r]));
-  const out = [];
-  for (const r of enemyRows) {
-    const item = catalog.byApiId.get(r.item_id);
-    const base = baseline.get(r.item_id);
-    if (!item || !base || !(base.matches > 0) || r.matches < COUNTER_ITEM_MIN_MATCHES) continue;
-    if (r.matches / matchupWinRate.matches < COUNTER_ITEM_MIN_PICK) continue;
-    const expected = base.wins / base.matches + (matchupWinRate.rate - heroWinRate);
-    const smoothed = (r.wins + COUNTER_ITEM_SMOOTHING * expected) / (r.matches + COUNTER_ITEM_SMOOTHING);
-    const lift = smoothed - expected;
-    if (lift >= COUNTER_ITEM_MIN_LIFT) out.push([item.id, round3(lift)]);
+function enemyItemLifts(heroes, rowsByHero, matchup, catalog, localIdByApiId) {
+  /** The hero's pick rate of the item (itemStats of the meta build's bracket) */
+  const heroPickRate = (heroApiId, itemApiId) => {
+    const hero = heroes[localIdByApiId.get(heroApiId)];
+    return hero?.itemStats?.[catalog.byApiId.get(itemApiId)?.id]?.[0] ?? 0;
+  };
+  // Per hero: item -> enemy -> { wins, matches, buyTime }
+  const perHero = new Map();
+  for (const [heroApiId, rows] of rowsByHero) {
+    const byItem = new Map();
+    for (const r of rows) {
+      if (!catalog.byApiId.has(r.item_id) || r.bucket === heroApiId || !(r.matches > 0)) continue;
+      if (!byItem.has(r.item_id)) byItem.set(r.item_id, new Map());
+      byItem.get(r.item_id).set(r.bucket, { wins: r.wins, matches: r.matches, buyTime: r.avg_buy_time_s ?? 0 });
+    }
+    perHero.set(heroApiId, byItem);
   }
-  return out.sort((a, b) => b[1] - a[1]).slice(0, COUNTER_ITEMS_PER_ENEMY);
+
+  // The item's usual win rate on the hero: every game counts once per enemy (6 per game), so the ratio over all
+  // enemies is the usual one and its games are the sum / 6
+  // (and its usual buy time, which gives its phase of the game)
+  const usual = new Map(); // `${hero}:${item}` -> { base, games, phase }
+  for (const [heroApiId, byItem] of perHero) {
+    for (const [itemApiId, byEnemy] of byItem) {
+      let wins = 0;
+      let matches = 0;
+      let time = 0;
+      for (const v of byEnemy.values()) {
+        wins += v.wins;
+        matches += v.matches;
+        time += v.buyTime * v.matches;
+      }
+      usual.set(`${heroApiId}:${itemApiId}`, { base: wins / matches, games: matches / 6, phase: phaseOfTime(time / matches) });
+    }
+  }
+
+  // How the enemy's opponents fare at each phase of the game beyond the usual matchup (all heroes, all items)
+  const phaseAcc = new Map(); // `${enemy}:${phase}` -> { residual, matches }
+  const forEachPurchase = (fn) => {
+    for (const [heroApiId, byItem] of perHero) {
+      for (const [itemApiId, byEnemy] of byItem) {
+        const own = usual.get(`${heroApiId}:${itemApiId}`);
+        for (const [enemyApiId, v] of byEnemy) {
+          const shift = matchup.shift(heroApiId, enemyApiId);
+          if (shift !== undefined) fn(heroApiId, itemApiId, enemyApiId, v, own, shift);
+        }
+      }
+    }
+  };
+  forEachPurchase((heroApiId, itemApiId, enemyApiId, v, own, shift) => {
+    const key = `${enemyApiId}:${own.phase}`;
+    const acc = phaseAcc.get(key) ?? { residual: 0, matches: 0 };
+    acc.residual += v.wins - v.matches * (own.base + shift);
+    acc.matches += v.matches;
+    phaseAcc.set(key, acc);
+  });
+  const phaseShift = (enemyApiId, phase) => {
+    const acc = phaseAcc.get(`${enemyApiId}:${phase}`);
+    return acc && acc.matches > 0 ? acc.residual / acc.matches : 0;
+  };
+
+  // 1. The item's effect against each enemy, all heroes together, against the items bought at the same time
+  const pool = new Map(); // `${enemy}:${item}` -> { residual, matches }
+  forEachPurchase((heroApiId, itemApiId, enemyApiId, v, own, shift) => {
+    const key = `${enemyApiId}:${itemApiId}`;
+    const acc = pool.get(key) ?? { residual: 0, matches: 0 };
+    acc.residual += v.wins - v.matches * (own.base + shift + phaseShift(enemyApiId, own.phase));
+    acc.matches += v.matches;
+    pool.set(key, acc);
+  });
+  const commonLift = (enemyApiId, itemApiId) => {
+    const acc = pool.get(`${enemyApiId}:${itemApiId}`);
+    return acc ? acc.residual / (acc.matches + ENEMY_ITEM_POOL_SMOOTHING) : undefined;
+  };
+
+  // 2. Each hero against each enemy, smoothed towards the common effect
+  let pairs = 0;
+  for (const [heroApiId, byItem] of perHero) {
+    const heroId = localIdByApiId.get(heroApiId);
+    if (!heroId) continue;
+    for (const [enemyId, enemy] of Object.entries(heroes)) {
+      const shift = matchup.shift(heroApiId, enemy.apiHeroId);
+      if (enemyId === heroId || shift === undefined) continue;
+      const pairGames = matchup.games(heroApiId, enemy.apiHeroId);
+      const lifts = [];
+      const counters = [];
+      for (const [itemApiId, byEnemy] of byItem) {
+        const { base, games, phase } = usual.get(`${heroApiId}:${itemApiId}`);
+        const common = commonLift(enemy.apiHeroId, itemApiId);
+        const pick = heroPickRate(heroApiId, itemApiId);
+        if (common === undefined || games < ENEMY_ITEM_MIN_HERO_MATCHES || pick < ENEMY_ITEM_MIN_PICK) continue;
+        const v = byEnemy.get(enemy.apiHeroId) ?? { wins: 0, matches: 0 };
+        const expected = base + shift + phaseShift(enemy.apiHeroId, phase) + common;
+        const lift = common + (v.wins - v.matches * expected) / (v.matches + ENEMY_ITEM_PAIR_SMOOTHING);
+        const itemId = catalog.byApiId.get(itemApiId).id;
+        if (Math.abs(lift) >= ENEMY_ITEM_MIN_LIFT) lifts.push([itemId, round3(lift)]);
+        const picked = pairGames > 0 && v.matches / pairGames >= COUNTER_ITEM_MIN_PICK;
+        if (picked && v.matches >= COUNTER_ITEM_MIN_MATCHES && lift >= COUNTER_ITEM_MIN_LIFT) counters.push([itemId, round3(lift)]);
+      }
+      if (lifts.length > 0) {
+        (heroes[heroId].enemyItemLifts ??= {})[enemyId] = lifts.sort((a, b) => b[1] - a[1]);
+        pairs++;
+      }
+      if (counters.length > 0) {
+        (heroes[heroId].counterItems ??= {})[enemyId] = counters.sort((a, b) => b[1] - a[1]).slice(0, COUNTER_ITEMS_PER_ENEMY);
+      }
+    }
+  }
+  return pairs;
 }
 
 async function addPairStats(heroes, catalog, minUnix) {
@@ -560,41 +759,35 @@ async function addPairStats(heroes, catalog, minUnix) {
   assertFields('hero-synergy-stats', laneDuos[0] || {}, ['hero_id1', 'hero_id2', 'wins', 'matches_played']);
   addMatchups(heroes, localIdByApiId, laneCounters, gameCounters, laneDuos);
 
-  // One call per enemy (bucket = buyer hero) instead of one per pair of heroes
   const heroStats = await fetchJson('/v1/analytics/hero-stats', filters, { analytics: true });
   const heroWinRate = new Map(heroStats.filter((r) => r.matches > 0).map((r) => [r.hero_id, r.wins / r.matches]));
-  const byHero = (rows) => {
-    const map = new Map();
-    for (const r of rows) {
-      if (!map.has(r.bucket)) map.set(r.bucket, []);
-      map.get(r.bucket).push(r);
-    }
-    return map;
-  };
-  const baseline = byHero(await fetchJson('/v1/analytics/item-stats', { ...filters, bucket: 'hero', min_matches: 20 }, { analytics: true }));
-  const gameCounterByPair = new Map(gameCounters.map((r) => [`${r.hero_id}:${r.enemy_hero_id}`, r]));
-  let pairs = 0;
-  for (const [enemyId, enemy] of Object.entries(heroes)) {
-    const rows = byHero(
-      await fetchJson(
-        '/v1/analytics/item-stats',
-        { ...filters, bucket: 'hero', enemy_hero_ids: enemy.apiHeroId, min_matches: COUNTER_ITEM_MIN_MATCHES },
-        { analytics: true }
-      )
-    );
-    for (const [heroApiId, enemyRows] of rows) {
-      const heroId = localIdByApiId.get(heroApiId);
-      const pair = gameCounterByPair.get(`${heroApiId}:${enemy.apiHeroId}`);
+  // Hero's win rate against each enemy, smoothed towards its usual one (200 games), as a shift from the usual one
+  const pairRows = new Map(gameCounters.map((r) => [`${r.hero_id}:${r.enemy_hero_id}`, r]));
+  const matchup = {
+    shift: (heroApiId, enemyApiId) => {
+      const r = pairRows.get(`${heroApiId}:${enemyApiId}`);
       const wr = heroWinRate.get(heroApiId);
-      if (!heroId || heroId === enemyId || !pair || !(pair.matches_played > 0) || wr === undefined) continue;
-      // Hero's win rate against this enemy, smoothed towards its usual one (200 games)
-      const rate = (pair.wins + 200 * wr) / (pair.matches_played + 200);
-      const items = counterItemsFor(heroApiId, enemyRows, baseline.get(heroApiId) || [], wr, { rate, matches: pair.matches_played }, catalog);
-      if (items.length === 0) continue;
-      (heroes[heroId].counterItems ??= {})[enemyId] = items;
-      pairs++;
-    }
+      if (!r || !(r.matches_played > 0) || wr === undefined) return undefined;
+      return (r.wins + 200 * wr) / (r.matches_played + 200) - wr;
+    },
+    games: (heroApiId, enemyApiId) => pairRows.get(`${heroApiId}:${enemyApiId}`)?.matches_played ?? 0,
+  };
+
+  // One call per hero: its items against each enemy
+  const rowsByHero = new Map();
+  for (const hero of Object.values(heroes)) {
+    const rows = await fetchJson(
+      '/v1/analytics/item-stats',
+      { ...filters, hero_id: hero.apiHeroId, bucket: 'enemy_hero', min_matches: 20 },
+      { analytics: true }
+    );
+    rowsByHero.set(hero.apiHeroId, rows);
   }
+  for (const hero of Object.values(heroes)) {
+    delete hero.counterItems;
+    delete hero.enemyItemLifts;
+  }
+  const pairs = enemyItemLifts(heroes, rowsByHero, matchup, catalog, localIdByApiId);
   return { lanePairs: laneCounters.length, duoPairs: laneDuos.length, counterPairs: pairs };
 }
 
@@ -770,6 +963,7 @@ async function main() {
       builds,
       itemStats: compactItemStats(rows),
       imbueTargets: await imbueTargetsFromBuilds(hero.id, catalog, slotByAbilityId),
+      ...(await phaseStatsFor(hero.id, filters, catalog)),
     };
     const b0 = builds[0].phases;
     console.log(
@@ -778,6 +972,7 @@ async function main() {
     );
   }
 
+  console.log(`  ${fmtInt(Math.round(analyticsMb))} Mo lus par l'API jusqu'ici.`);
   console.log(`▶ Matchups, duos de lane et objets contre chaque héros (${BADGE_LABELS[MATCHUP_BADGE]}, ~1 min)…`);
   const pairs = await addPairStats(heroes, catalog, minUnix);
   console.log(`  ${pairs.lanePairs} paires en lane, ${pairs.duoPairs} duos, objets contre l'ennemi pour ${pairs.counterPairs} paires.`);
@@ -802,6 +997,7 @@ async function main() {
 
   console.log('');
   console.log(`✔ ${Object.keys(heroes).length} héros mis à jour en ${Math.round((Date.now() - t0) / 1000)} s.`);
+  console.log(`  ${fmtInt(Math.round(analyticsMb))} Mo lus par l'API (quota : 65 000 Mo par heure).`);
   if (unmappedHeroes.length > 0) {
     console.log(`  Héros absents de HEROES_DB (builds générés mais non affichés) : ${unmappedHeroes.join(', ')}`);
   }
@@ -850,6 +1046,23 @@ function validateGenerated(catalogJson, metaJson) {
       if (!heroes[ally]) errors.push(`${id} : duo avec un héros inconnu ${ally}`);
       if (row.length !== 2 || !row.every(isCount) || row[0] > row[1]) errors.push(`${id} : duo ${ally} ${row}`);
     }
+    // Facultatifs (après 2.1.4) : taux de victoire corrigé par phase de partie
+    const isRate = (x) => typeof x === 'number' && x >= 0 && x <= 1;
+    if (h.phaseWinRates && (h.phaseWinRates.length !== 4 || !h.phaseWinRates.every(isRate))) {
+      errors.push(`${id} : phaseWinRates ${h.phaseWinRates}`);
+    }
+    for (const [itemId, row] of Object.entries(h.phaseStats || {})) {
+      if (!items[itemId]) errors.push(`${id} : objet inconnu ${itemId} (phases)`);
+      const valid = row.length === 8 && row.every((x, i) => (i % 2 === 0 ? isRate(x) : isCount(x)));
+      if (!valid) errors.push(`${id} : phaseStats ${itemId} ${row}`);
+    }
+    for (const [enemy, list] of Object.entries(h.enemyItemLifts || {})) {
+      if (!heroes[enemy]) errors.push(`${id} : objets contre un héros inconnu ${enemy}`);
+      for (const [itemId, lift] of list) {
+        if (!items[itemId]) errors.push(`${id} : objet inconnu ${itemId} contre ${enemy}`);
+        if (!(Math.abs(lift) < 0.5)) errors.push(`${id} : effet ${lift} pour ${itemId} contre ${enemy}`);
+      }
+    }
     for (const [enemy, list] of Object.entries(h.counterItems || {})) {
       if (!heroes[enemy]) errors.push(`${id} : objets contre un héros inconnu ${enemy}`);
       for (const [itemId, lift] of list) {
@@ -869,7 +1082,24 @@ async function checkExisting() {
   console.log('✔ Données générées valides.');
 }
 
-(process.argv.includes('--check') ? checkExisting() : main()).catch((err) => {
+/**
+ * `--pairs-only`: recomputes only the matchups, lane duos and items against each enemy on the existing files (~3 GB
+ * read instead of a whole update), for a quick refresh or to try a change of that computation.
+ */
+async function pairsOnly() {
+  const read = async (name) => JSON.parse(await fs.readFile(path.join(OUT_DIR, name), 'utf8'));
+  const catalogJson = await read('itemsCatalog.json');
+  const metaJson = await read('metaBuilds.json');
+  const catalog = { byApiId: new Map(Object.values(catalogJson.items).map((x) => [x.apiId, x])) };
+  const minUnix = Math.floor(Date.now() / 1000) - WINDOW_DAYS * 86400;
+  const pairs = await addPairStats(metaJson.heroes, catalog, minUnix);
+  console.log(`  ${pairs.lanePairs} paires en lane, ${pairs.duoPairs} duos, objets contre l'ennemi pour ${pairs.counterPairs} paires.`);
+  validateGenerated(catalogJson, metaJson);
+  await fs.writeFile(path.join(OUT_DIR, 'metaBuilds.json'), stringifyCompact(metaJson));
+  console.log(`✔ Paires recalculées (${fmtInt(Math.round(analyticsMb))} Mo lus par l'API).`);
+}
+
+(process.argv.includes('--check') ? checkExisting() : process.argv.includes('--pairs-only') ? pairsOnly() : main()).catch((err) => {
   console.error(`✖ ${err.message}`);
   process.exit(1);
 });

@@ -38,6 +38,14 @@ const ALLIES = ['vindicta', 'dynamo', 'infernus', 'seven', 'mo_and_krill', 'ivy'
 const ENEMIES = ['haze', 'abrams', 'lady_geist', 'baba', 'mcginnis', 'paradox'];
 const DEAD_ALLIES = ['mo_and_krill'];
 const DEAD_ENEMIES = ['haze', 'abrams', 'baba'];
+const ENEMY_ITEMS = {
+  haze: ['monster_rounds', 'headshot_booster', 'swift_striker', 'toxic_bullets', 'bullet_lifesteal'],
+  abrams: ['extra_health', 'restorative_shot', 'close_quarters', 'melee_charge', 'battle_vest'],
+  lady_geist: ['extra_spirit', 'mystic_reach', 'improved_spirit', 'spirit_lifesteal', 'enchanters_barrier'],
+  baba: ['extra_regen', 'extra_spirit', 'improved_spirit', 'trophy_collector'],
+  mcginnis: ['monster_rounds', 'extra_stamina', 'enduring_speed', 'healbane'],
+  paradox: ['extra_charge', 'mystic_reach', 'improved_spirit', 'spirit_lifesteal', 'duration_extender'],
+};
 
 function stagedState(lang) {
   const board = {
@@ -63,6 +71,14 @@ function stagedState(lang) {
     dl_inventoryStatus: JSON.stringify({ itemIds: OWNED, occupied: OWNED.length, locked: 2, unmatched: 0 }),
     dl_currentSouls: '2857',
     dl_board: JSON.stringify(board),
+    // Scoreboard just seen: no "Hold TAB" reminder on the screenshots
+    dl_scoreboardSeenAt: String(Date.now()),
+    // ...where the enemies' items were seen
+    dl_playerItems: JSON.stringify(
+      Object.fromEntries(
+        Object.entries(ENEMY_ITEMS).map(([heroId, items]) => [heroId, { ally: false, items, unknown: 0, at: Date.now() }])
+      )
+    ),
   };
 }
 

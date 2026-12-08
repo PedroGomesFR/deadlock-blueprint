@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+
+### New
+- **Buy advice that follows the game's phase, at equal souls.** The win rates the app used flattered late, expensive items: players already ahead buy them sooner and win more anyway (Infernus at 20–30 min: Boundless Spirit 54.5 % plain, 50.8 % once that is taken out). The app now uses each item's win rate in the phase it is bought (0–9, 9–20, 20–30, 30+ min), corrected for the souls the buyer had (deadlock-api.com's `item-flow-stats`).
+  - Once your build is done, the next items are the ones that win most in the current phase for your hero, no longer simply the most bought.
+  - **Your build adapts when an item comes too late.** A build item you have not bought yet, that wins clearly less when bought this late, is replaced by a better item of the same shop category ("Replaces …" on its card), or goes to the end of the list ("Too late for it now"). Haze at 25 min: Burst Fire is replaced by Spiritual Overflow (+7.8 points at equal souls). At most 3 replacements per match, kept for the match, so the build you chose stays recognizable.
+  - **What the enemies call for is never taken out**: an item that answers one of the enemies in front of you (the counters, and each enemy's best counters) is never replaced nor pushed back.
+  - **Your build adapts to the enemy team.** Once 4 enemies are known, a build item that does badly against this team is replaced by an item of the same shop category and tier that does at least 3 points better against it ("Replaces … against this enemy team"). Ivy against a team where Healbane does nothing: Healing Nova instead.
+- **Counters come from the numbers first.** For every item your hero buys, the app now knows how it does against each enemy, compared with the items bought at the same time of the game, all heroes together, then your hero's own games. A counter from an enemy's type ("healer" → Healbane) is left out when the numbers say it does nothing for your hero against that enemy: Healbane did +0.3 points against Lady Geist across all heroes, regeneration items +3 to +4.
+  - **"Where your build is heading"**: under the spike bars (and in the overlay), the next big items of your build, replacements marked ⇄.
+  - "Why this item?" shows that win rate for the current phase.
+- **The app reads every player's items on the scoreboard (TAB, also shown while you are dead)**, the only screen where the enemies' items are visible. Each enemy's card under "Counter the enemies" shows the items they had the last time you held TAB. Read on real scoreboards at 1080p and 1440p, and on simulated ultrawide and 16:10 captures. A "Hold TAB 2 s" reminder shows next to the match clock (main window and overlay) when the scoreboard has not been seen for 3 minutes. With game logs on, the app keeps a picture of the scoreboard every 5 s while it is open (`tab_*.jpg`).
+
+### Fixed
+- **A new match was sometimes missed**, so the last match's items stayed "owned", then all left at once and counted as sold. The app now also sees a new match when the match clock starts over after the end screen or menus (even against the same enemies), and when a full enemy team shares only half its heroes with the last one. Picking another hero by hand clears the items too.
+- **Items you still had were marked as sold**, and never suggested again that match:
+  - an active item on cooldown can look like an empty slot for several seconds (Grit, Ethereal Shift, Cultist Sacrifice): it now waits ~10 s, unless another item has taken its slot;
+  - an unreadable slot now counts as the missing item of the same shop category;
+  - 3 items or more leaving within 5 s (a missed new match, another player's inventory) are never a sale;
+  - a component used by an upgrade is never a sale;
+  - while the scoreboard (TAB) is open, the inventory it hides is no longer read;
+  - a teammate's inventory, seen while watching them, is ignored when 3 unknown items show up at once.
+- **A scoreboard column drawn lower than the others was not read** (Deadman Danny's items in a 1440p match): each column's first row is now found on its own.
+- **The weekly data update read 40 times less**: one request per hero instead of one per enemy for the items against each enemy (~2.6 GB a week instead of ~104 GB, more than the API's hourly budget).
+- **The weekly data update gave up on a busy API** (2026-11-16): it now waits as long as the API asks (`Retry-After`, or the end of the rate-limit window) before trying again.
+
 ## [2.1.4] — 2026-11-06
 
 ### Fixed

@@ -64,7 +64,7 @@ npx electron scripts/vision-replay.cjs --log "<game log folder>" --crops --seque
 
 Then:
 
-1. Look at the frames that are read wrong (`images/full_*.jpg`, `inv_*.jpg`) and measure what differs (colours, positions). The Diagnostics tab and the `Last scan details` of the app show the raw readings: matching errors of each slot, best and second candidate.
+1. Look at the frames that are read wrong (`images/full_*.jpg`, `inv_*.jpg`, scoreboard frames `tab_*.jpg`) and measure what differs (colours, positions). The Diagnostics tab and the `Last scan details` of the app show the raw readings: matching errors of each slot, best and second candidate.
 2. Change the scanner (`visionScanner.ts`). Keep the measured values next to each threshold, in a comment.
 3. Add the frame to `tests/vision`: crop `top` (0,0 → 1920×100), `inv` (0,820 → 420×260) and `abilities` (790,970 → 250×70) into `tests/vision/frames/`, add a case to `cases.json`, and run `npm run test:vision`. To get what the scanner reads now, run `npx electron scripts/vision-replay.cjs --check tests/vision --out out.json`.
 4. Run `npm test`. If the rules depend on the change, replay the game logs as well.

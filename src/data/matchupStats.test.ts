@@ -10,6 +10,7 @@ const meta = {
       },
       laneDuos: { ally: [550, 1000] },
       counterItems: { hard: [['healbane', 0.031], ['metal_skin', 0.012]] },
+      enemyItemLifts: { hard: [['healbane', 0.031], ['metal_skin', 0.012], ['juggernaut', -0.02]], easy: [['juggernaut', 0.015]] },
     },
     old: {}, // data file cached by a version before 2.0.0: no pair statistics
   },
@@ -17,7 +18,8 @@ const meta = {
 
 vi.mock('./dataSource', () => ({ getMetaData: () => meta }));
 
-const { getCounterItemStats, getLaneDuoStat, getMatchupStat, laneOutlookOf, stanceOf } = await import('./matchupStats');
+const { compScore, getCounterItemStats, getEnemyItemLift, getLaneDuoStat, getMatchupStat, hasEnemyItemData, laneOutlookOf, stanceOf } =
+  await import('./matchupStats');
 
 describe('matchup statistics', () => {
   it('uses the lane games against a lane opponent, smoothed towards the usual win rate', () => {
@@ -60,7 +62,18 @@ describe('matchup statistics', () => {
     ]);
   });
 
+  it("gives an item's effect against an enemy, and against an enemy team", () => {
+    expect(getEnemyItemLift('a', 'hard', 'healbane')).toBe(0.031);
+    // Bought by the hero, no effect of 1 point or more against this enemy
+    expect(getEnemyItemLift('a', 'hard', 'spirit_burn')).toBe(0);
+    expect(hasEnemyItemData('a', 'ally')).toBe(false);
+    expect(getEnemyItemLift('a', 'ally', 'healbane')).toBeUndefined();
+    expect(compScore('a', ['hard', 'easy', 'ally'], 'juggernaut')).toBeCloseTo(-0.005);
+  });
+
   it('returns nothing with a data file from before these statistics', () => {
+    expect(hasEnemyItemData('old', 'hard')).toBe(false);
+    expect(compScore('old', ['hard'], 'healbane')).toBe(0);
     expect(getMatchupStat('old', 'hard', true)).toBeUndefined();
     expect(getLaneDuoStat('old', 'ally')).toBeUndefined();
     expect(getCounterItemStats('old', 'hard')).toEqual([]);

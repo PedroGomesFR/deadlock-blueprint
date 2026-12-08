@@ -57,9 +57,10 @@ function jobsFromLog(logDir) {
         heroId: hero,
       }));
   }
+  // Full frames (one per minute) and scoreboard frames (tab_, every 5 s while it is open)
   return files
-    .filter((f) => f.startsWith('full_'))
-    .map((f) => ({ name: f.slice(5, -4), parts: [{ file: path.join(images, f), x: 0, y: 0 }], heroId: hero }));
+    .filter((f) => f.startsWith('full_') || f.startsWith('tab_'))
+    .map((f) => ({ name: f.slice(0, -4), parts: [{ file: path.join(images, f), x: 0, y: 0 }], heroId: hero }));
 }
 
 const checkDir = option('--check');
@@ -104,10 +105,11 @@ function report() {
       continue;
     }
     console.log(
-      `${job.name}  ${r.mode.padEnd(5)} me=${r.highlighted || '-'} allies=[${short(r.allySlots)}] enemies=[${short(
+      `${job.name}  ${r.mode.padEnd(5)}${r.scoreboard ? ' TAB' : ''} me=${r.highlighted || '-'} allies=[${short(r.allySlots)}] enemies=[${short(
         r.enemySlots
       )}] souls=${r.souls ?? '?'} inv=${r.slots.join(' ')}`
     );
+    if (r.scoreboardItems) r.scoreboardItems.forEach((items, i) => console.log(`    ${i < 6 ? 'A' : 'E'}${(i % 6) + 1} ${items}`));
   }
   const out = option('--out');
   if (out) {

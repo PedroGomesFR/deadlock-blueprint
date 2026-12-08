@@ -87,6 +87,8 @@ export const MESSAGES_IT: Messages = {
   'buy.skipped': (name) => `${name}: segnato come comprato`,
   'buy.undo': 'Annulla',
   'buy.then': 'Poi',
+  'plan.heading': 'Dove va la tua build',
+  'plan.instead': (from) => `Al posto di ${from}`,
   'buy.more': (n) => `altri ${n}`,
   'buy.less': 'Mostra meno',
   'more.title': 'Ordine abilità, piano della build e oggetti comprati',
@@ -99,8 +101,15 @@ export const MESSAGES_IT: Messages = {
   'reason.midCore': 'Core di metà partita',
   'reason.lateCore': 'Core di fine partita',
   'reason.lateExtra': 'Fine partita: dopo la build',
+  'reason.lateBuy': (points) => `Ormai tardi: −${(points * 100).toFixed(1).replace('.', ',')} punti a parità di anime`,
+  'reason.planSwap': (from, points, phase) =>
+    `Sostituisce ${from}: +${(points * 100).toFixed(1).replace('.', ',')} punti se comprato ${['prima dei 9 min', 'tra 9 e 20 min', 'tra 20 e 30 min', 'dopo i 30 min'][phase]}, a parità di anime`,
+  'reason.compSwap': (from, points) =>
+    `Sostituisce ${from}: +${(points * 100).toFixed(1).replace('.', ',')} punti contro questa squadra nemica`,
   'why.meta': (pick, rank, hero) => `Comprato nel ${pick} delle partite ${rank} con ${hero}`,
   'why.winRate': (wr) => `${wr} di vittorie quando viene comprato`,
+  'why.phaseWinRate': (wr, phase) =>
+    `${wr} di vittorie se comprato ${['prima dei 9 min', 'tra 9 e 20 min', 'tra 20 e 30 min', 'dopo i 30 min'][phase]}, a parità di anime`,
   'why.buyTime': (time) => `comprato di solito verso ${time}`,
   'invest.label': (souls) => `Soglie d'investimento: ${souls} anime per categoria, una alla volta`,
   'invest.allDone': (souls) => `Tutte e tre le soglie da ${souls} raggiunte`,
@@ -159,6 +168,10 @@ export const MESSAGES_IT: Messages = {
   'enemies.ult': 'Ultimate:',
   'enemies.ultTitle': 'La sua ultimate (abilità 4)',
   'enemies.noCounters': 'Nessun counter particolare',
+  'enemies.seenItems': 'I suoi oggetti',
+  'enemies.seenItemsTitle': (minutes: number) =>
+    minutes < 1 ? 'Visti sul tabellone (TAB) adesso' : `Visti sul tabellone (TAB) ${minutes} min fa`,
+  'enemies.seenItemsNone': 'Tieni TAB per vedere i suoi oggetti',
   'enemies.dead': 'morto',
   'now.title': 'Adesso',
   'now.hint':
@@ -184,6 +197,9 @@ export const MESSAGES_IT: Messages = {
   'now.phaseLaneTitle': 'Fino a 10:00: ognuno nella sua corsia, counter e indicazioni di corsia',
   'now.phaseTeam': '⚔ Teamfight',
   'now.phaseTeamTitle': 'Dopo 10:00 non ci sono più corsie: tutti i nemici valgono uguale, indicazioni di squadra',
+  'scoreboard.reminder': 'Tieni TAB 2 s',
+  'scoreboard.reminderTitle':
+    'Gli oggetti dei nemici si vedono solo nella tabella TAB: tieni premuto TAB 2 secondi perché l’app li veda (promemoria ogni 3 min)',
   'now.midBossTaken': 'Mid Boss preso',
   'now.midBossTakenTitle':
     "L'app non vede il Mid Boss: clicca quando una squadra lo uccide, conta la sua ricomparsa (7, poi 6, poi 5 min)",

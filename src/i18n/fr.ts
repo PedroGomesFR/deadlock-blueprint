@@ -94,6 +94,8 @@ export const MESSAGES_FR = {
   'buy.skipped': (name: string) => `${name} : marqué comme acheté`,
   'buy.undo': 'Annuler',
   'buy.then': 'Ensuite',
+  'plan.heading': 'Où va ton build',
+  'plan.instead': (from: string) => `À la place de ${from}`,
   'buy.more': (n: number) => `${n} de plus`,
   'buy.less': 'Moins',
   'more.title': 'Ordre des sorts, plan du build et objets achetés',
@@ -107,9 +109,16 @@ export const MESSAGES_FR = {
   'reason.midCore': 'Core Mid Game',
   'reason.lateCore': 'Core Fin de Partie',
   'reason.lateExtra': 'Fin de partie : après le build',
+  'reason.lateBuy': (points: number) => `Trop tard pour lui : −${(points * 100).toFixed(1).replace('.', ',')} pts à âmes égales`,
+  'reason.planSwap': (from: string, points: number, phase: number) =>
+    `Remplace ${from} : +${(points * 100).toFixed(1).replace('.', ',')} pts acheté ${['avant 9 min', 'entre 9 et 20 min', 'entre 20 et 30 min', 'après 30 min'][phase]}, à âmes égales`,
+  'reason.compSwap': (from: string, points: number) =>
+    `Remplace ${from} : +${(points * 100).toFixed(1).replace('.', ',')} pts contre cette équipe ennemie`,
   'why.meta': (pick: string, rank: string, hero: string) =>
     `Acheté dans ${pick} des parties ${rank} ${/^[aeiou]/i.test(hero) ? 'd’' : 'de '}${hero}`,
   'why.winRate': (wr: string) => `${wr} de victoires quand il est acheté`,
+  'why.phaseWinRate': (wr: string, phase: number) =>
+    `${wr} de victoires acheté ${['avant 9 min', 'entre 9 et 20 min', 'entre 20 et 30 min', 'après 30 min'][phase]}, à âmes égales`,
   'why.buyTime': (time: string) => `acheté vers ${time} en moyenne`,
   'invest.label': (souls: string) => `Paliers d'investissement : ${souls} Âmes par catégorie, une à la fois`,
   'invest.allDone': (souls: string) => `Les trois paliers de ${souls} sont atteints`,
@@ -169,6 +178,10 @@ export const MESSAGES_FR = {
   'enemies.ult': 'Ult :',
   'enemies.ultTitle': 'Son ultime (sort 4)',
   'enemies.noCounters': 'Pas de contre particulier',
+  'enemies.seenItems': 'Ses objets',
+  'enemies.seenItemsTitle': (minutes: number) =>
+    minutes < 1 ? "Vus sur le tableau (TAB) à l'instant" : `Vus sur le tableau (TAB) il y a ${minutes} min`,
+  'enemies.seenItemsNone': 'Tiens TAB pour voir ses objets',
   'enemies.dead': 'mort',
   'now.title': 'Maintenant',
   'now.hint':
@@ -197,6 +210,9 @@ export const MESSAGES_FR = {
   'now.phaseLaneTitle': 'Jusqu’à 10:00 : chacun dans sa lane, contres et consignes de lane',
   'now.phaseTeam': '⚔ Teamfights',
   'now.phaseTeamTitle': 'Après 10:00, plus de lanes : tous les ennemis sont jugés pareil, consignes d’équipe',
+  'scoreboard.reminder': 'Tiens TAB 2 s',
+  'scoreboard.reminderTitle':
+    'Les objets des ennemis ne se voient que dans le tableau TAB : tiens TAB 2 secondes pour que l’appli les voie (rappel toutes les 3 min)',
   'now.midBossTaken': 'Mid Boss pris',
   'now.midBossTakenTitle':
     "L'application ne voit pas le Mid Boss : clique quand une équipe le tue, elle compte sa réapparition (7, puis 6, puis 5 min)",

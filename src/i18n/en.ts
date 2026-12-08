@@ -87,6 +87,8 @@ export const MESSAGES_EN: Messages = {
   'buy.skipped': (name) => `${name}: marked as bought`,
   'buy.undo': 'Undo',
   'buy.then': 'Then',
+  'plan.heading': 'Where your build is heading',
+  'plan.instead': (from) => `Instead of ${from}`,
   'buy.more': (n) => `${n} more`,
   'buy.less': 'Show less',
   'more.title': 'Ability order, build plan and owned items',
@@ -99,8 +101,14 @@ export const MESSAGES_EN: Messages = {
   'reason.midCore': 'Mid-game core',
   'reason.lateCore': 'Late-game core',
   'reason.lateExtra': 'Late game: after the build',
+  'reason.lateBuy': (points) => `Too late for it now: −${(points * 100).toFixed(1)} pts at equal souls`,
+  'reason.planSwap': (from, points, phase) =>
+    `Replaces ${from}: +${(points * 100).toFixed(1)} pts bought ${['before 9 min', 'at 9-20 min', 'at 20-30 min', 'after 30 min'][phase]}, at equal souls`,
+  'reason.compSwap': (from, points) => `Replaces ${from}: +${(points * 100).toFixed(1)} pts against this enemy team`,
   'why.meta': (pick, rank, hero) => `Bought in ${pick} of ${rank} ${hero} games`,
   'why.winRate': (wr) => `${wr} win rate with it`,
+  'why.phaseWinRate': (wr, phase) =>
+    `${wr} win rate when bought ${['before 9 min', 'at 9-20 min', 'at 20-30 min', 'after 30 min'][phase]}, at equal souls`,
   'why.buyTime': (time) => `usually bought around ${time}`,
   'invest.label': (souls) => `Investment spikes: ${souls} souls per category, one at a time`,
   'invest.allDone': (souls) => `All three ${souls} investment spikes reached`,
@@ -158,6 +166,10 @@ export const MESSAGES_EN: Messages = {
   'enemies.ult': 'Ult:',
   'enemies.ultTitle': 'Their ultimate (ability 4)',
   'enemies.noCounters': 'No specific counter',
+  'enemies.seenItems': 'Their items',
+  'enemies.seenItemsTitle': (minutes: number) =>
+    minutes < 1 ? 'Seen on the scoreboard (TAB) just now' : `Seen on the scoreboard (TAB) ${minutes} min ago`,
+  'enemies.seenItemsNone': 'Hold TAB to see their items',
   'enemies.dead': 'dead',
   'now.title': 'Now',
   'now.hint':
@@ -183,6 +195,9 @@ export const MESSAGES_EN: Messages = {
   'now.phaseLaneTitle': 'Until 10:00: everyone in their lane, lane counters and lane orders',
   'now.phaseTeam': '⚔ Teamfights',
   'now.phaseTeamTitle': 'After 10:00 there are no lanes: every enemy is judged the same, team orders',
+  'scoreboard.reminder': 'Hold TAB 2 s',
+  'scoreboard.reminderTitle':
+    'The enemies’ items only show on the scoreboard: hold TAB for 2 seconds so the app can see them (reminder every 3 min)',
   'now.midBossTaken': 'Mid Boss taken',
   'now.midBossTakenTitle':
     "The app can't see the Mid Boss: click when a team kills it, it counts its respawn (7, then 6, then 5 min)",

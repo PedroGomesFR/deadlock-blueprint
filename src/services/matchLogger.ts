@@ -8,7 +8,9 @@
  * - `images\` : coin inventaire (`inv_*.jpg`, x 0..420, y 820..1080) et cases de score (`top_*.jpg`, x 840..1080,
  *   y 30..80) toutes les 2 s, image complète (`full_*.jpg`) chaque minute, en coordonnées 1920x1080 (l'image telle
  *   que le scanner l'a lue) ; l'image complète d'une capture qui n'est pas en 1920x1080 (2K, 4K, 16:10, ultra-large...)
- *   est gardée telle quelle, pour recalibrer le scanner sur la vraie image (la ligne DÉBUT donne la taille capturée).
+ *   est gardée telle quelle, pour recalibrer le scanner sur la vraie image (la ligne DÉBUT donne la taille capturée) ;
+ *   tableau TAB ouvert (`tab_*.jpg`, image complète telle que capturée) toutes les 5 s : les objets de chaque joueur
+ *   ne se voient que là, ces images servent à calibrer leur lecture (scoreboard.ts). Lignes `TABLEAU` dans le journal.
  *
  * Le journal démarre au premier écran de jeu (barre du haut ou boutique) et se ferme 2 min après le dernier, ou
  * quand l'application détecte une nouvelle partie.
@@ -40,6 +42,7 @@ export function setMatchLogEnabled(enabled: boolean): void {
 
 const HUD_IMAGE_INTERVAL_MS = 2000;
 const FULL_IMAGE_INTERVAL_MS = 60000;
+const SCOREBOARD_IMAGE_INTERVAL_MS = 5000;
 const MATCH_END_AFTER_MS = 120000;
 const RECENT_LOG_MS = 60000;
 const GAME_SCREENS_TO_START = 3;
@@ -53,6 +56,8 @@ let lastInGameAt = 0;
 let gameScreenStreak = 0;
 let lastHudImageAt = 0;
 let lastFullImageAt = 0;
+let lastScoreboardImageAt = 0;
+let scoreboardWasOpen = false;
 let imageIndex = 0;
 let lastScanSignature = '';
 // Latest ÉTAT / RECO lines (kept while no log is open, written again when one starts)
@@ -76,6 +81,8 @@ function startLog(detection: VisionDetectionResult): void {
   imageIndex = 0;
   lastHudImageAt = 0;
   lastFullImageAt = 0;
+  lastScoreboardImageAt = 0;
+  scoreboardWasOpen = false;
   lastScanSignature = '';
   write(
     `DÉBUT source="${detection.sourceName}" fenêtre Deadlock=${detection.isDeadlockWindow ? 'oui' : 'non'} capture=${
@@ -181,27 +188,44 @@ export function logScan(detection: VisionDetectionResult, frame: ImageBitmap | s
     );
   }
 
+  const scoreboardOpen = Boolean(detection.scoreboardOpen);
+  if (scoreboardOpen !== scoreboardWasOpen) {
+    scoreboardWasOpen = scoreboardOpen;
+    write(scoreboardOpen ? 'TABLEAU ouvert' : 'TABLEAU fermé');
+  }
+
   // The frame as the scanner analysed it, normalized to 1920x1080 (a frame too small to be analysed has none): the
   // crops are pasted back at their place by the replay harness
   const normalized = getLastNormalizedFrame();
-  if (normalized && now - lastHudImageAt >= HUD_IMAGE_INTERVAL_MS) {
+  if (!normalized) return;
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const nextStamp = () =>
+    `${String(imageIndex++).padStart(4, '0')}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  // Not 1920x1080: the capture as it is, to see where the HUD really sits if the layout guessed for it is wrong, and
+  // to measure the scanner on the real pixels of a 2K or 4K screen, not on their reduction to 1080p (the replay
+  // harness normalizes full frames itself)
+  const saveFullFrame = (name: string) => {
+    const raw = typeof frame !== 'string' && (frame.width !== 1920 || frame.height !== 1080) ? frame : null;
+    if (raw) saveRegion(raw, { x: 0, y: 0, w: raw.width, h: raw.height }, name, 0.85);
+    else saveRegion(normalized, { x: 0, y: 0, w: 1920, h: 1080 }, name, 0.85);
+  };
+  if (now - lastHudImageAt >= HUD_IMAGE_INTERVAL_MS) {
     lastHudImageAt = now;
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const stamp = `${String(imageIndex++).padStart(4, '0')}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(
-      d.getSeconds()
-    )}`;
+    const stamp = nextStamp();
     saveRegion(normalized, INV_CROP, `inv_${stamp}.jpg`, 0.95);
     saveRegion(normalized, TOP_CROP, `top_${stamp}.jpg`, 0.95);
     if (now - lastFullImageAt >= FULL_IMAGE_INTERVAL_MS) {
       lastFullImageAt = now;
-      // Not 1920x1080: the capture as it is, to see where the HUD really sits if the layout guessed for it is wrong, and
-      // to measure the scanner on the real pixels of a 2K or 4K screen, not on their reduction to 1080p (the replay
-      // harness normalizes full frames itself)
-      const raw = typeof frame !== 'string' && (frame.width !== 1920 || frame.height !== 1080) ? frame : null;
-      if (raw) saveRegion(raw, { x: 0, y: 0, w: raw.width, h: raw.height }, `full_${stamp}.jpg`, 0.85);
-      else saveRegion(normalized, { x: 0, y: 0, w: 1920, h: 1080 }, `full_${stamp}.jpg`, 0.85);
+      saveFullFrame(`full_${stamp}.jpg`);
     }
+  }
+  // Scoreboard: the only screen with every player's items, kept to calibrate their reading
+  if (scoreboardOpen && now - lastScoreboardImageAt >= SCOREBOARD_IMAGE_INTERVAL_MS) {
+    lastScoreboardImageAt = now;
+    const name = `tab_${nextStamp()}.jpg`;
+    saveFullFrame(name);
+    write(`TABLEAU image ${name}`);
   }
 }
 

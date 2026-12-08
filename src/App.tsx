@@ -32,6 +32,7 @@ import {
   getAbilityIcon,
   getHeroImbueTarget,
   getHeroItemStat,
+  getHeroStatItemIds,
   getHeroLateItems,
   getHeroMetaInfo,
   getHeroesDb,
@@ -39,9 +40,19 @@ import {
   getLanes,
   rankLabel,
 } from './data/deadlockData';
+import { getItemPhaseStat, phaseAt } from './data/itemPhaseStats';
+import { compScore as teamFit } from './data/matchupStats';
 import { getDataInfo } from './data/dataSource';
 import { analyzeDeadlockScreen, VisionDetectionResult } from './services/visionScanner';
-import { LANE_BY_PAIR, MatchSnapshot, MatchTracker, MatchUpdate, TeamBoard, clockAt } from './services/matchTracker';
+import {
+  LANE_BY_PAIR,
+  MatchSnapshot,
+  MatchTracker,
+  MatchUpdate,
+  PlayerItemsMap,
+  TeamBoard,
+  clockAt,
+} from './services/matchTracker';
 import { MidBossState, NowAdvice, getNowAdvice, midBossBackAt } from './services/nowAdvice';
 import {
   INVENTORY_SLOTS,
@@ -54,7 +65,10 @@ import {
   isStaleLock,
   withLockedFirst,
 } from './services/recommendations';
-import { computeBuyQueue, getSpikeSafeSlotPlans, isLaneOver } from './services/buyQueue';
+import { computeBuyQueue, estimateClockS, getSpikeSafeSlotPlans, isLaneOver } from './services/buyQueue';
+import { PlanSwap, planBuild } from './services/buildPlanner';
+import { needsScoreboardLook } from './services/scoreboard';
+import { PlanHeading } from './components/PlanHeading';
 import {
   inBuyOrder,
   investmentItems,
@@ -191,10 +205,15 @@ export type UiScale = (typeof UI_SCALES)[number];
 const HERO_LOCKED_KEY = 'dl_heroLocked';
 const FED_ENEMIES_KEY = 'dl_fedEnemies';
 const SOLD_ITEMS_KEY = 'dl_soldItems';
+const PLAN_SWAPS_KEY = 'dl_planSwaps';
 // Who is dead in the top bar right now (services/matchTracker.ts), written by the main window only when it changes
 const BOARD_KEY = 'dl_board';
 // Mid Boss kills marked by hand this match (services/nowAdvice.ts), shared with the overlay
 const MID_BOSS_KEY = 'dl_midBoss';
+// When the scoreboard (TAB) was last seen: the reminder to hold TAB (main window writes, overlay reads)
+const SCOREBOARD_SEEN_KEY = 'dl_scoreboardSeenAt';
+// Every player's items seen on the scoreboard, by hero (MatchTracker): cleared at each new match
+const PLAYER_ITEMS_KEY = 'dl_playerItems';
 // First launch done (language and game logs chosen)
 const ONBOARDED_KEY = 'dl_onboarded';
 
@@ -290,6 +309,18 @@ export function App() {
     setSoldItems(ids);
     localStorage.setItem(SOLD_ITEMS_KEY, JSON.stringify(ids));
   }, []);
+  // The build planner's swaps this match (services/buildPlanner.ts): they stay for the match, shared with the overlay
+  const [planSwaps, setPlanSwaps] = useState<PlanSwap[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(PLAN_SWAPS_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const storePlanSwaps = useCallback((swaps: PlanSwap[]) => {
+    setPlanSwaps(swaps);
+    localStorage.setItem(PLAN_SWAPS_KEY, JSON.stringify(swaps));
+  }, []);
   // Enemies marked fed by the player (their counters come first), cleared at a new match: shared with the overlay
   const [fedEnemyIds, setFedEnemyIds] = useState<string[]>(() => {
     try {
@@ -317,6 +348,27 @@ export function App() {
       return null;
     }
   });
+  const [scoreboardSeenAt, setScoreboardSeenAt] = useState<number | null>(() => {
+    const v = Number(localStorage.getItem(SCOREBOARD_SEEN_KEY));
+    return v > 0 ? v : null;
+  });
+  const scoreboardSeenWriteRef = useRef(0);
+  const [playerItems, setPlayerItems] = useState<PlayerItemsMap>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(PLAYER_ITEMS_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  });
+  const storePlayerItems = useCallback((items: PlayerItemsMap) => {
+    setPlayerItems(items);
+    localStorage.setItem(PLAYER_ITEMS_KEY, JSON.stringify(items));
+  }, []);
+  const storeScoreboardSeenAt = useCallback((at: number | null) => {
+    setScoreboardSeenAt(at);
+    if (at) localStorage.setItem(SCOREBOARD_SEEN_KEY, String(at));
+    else localStorage.removeItem(SCOREBOARD_SEEN_KEY);
+  }, []);
   const storeMidBoss = useCallback((state: MidBossState | null) => {
     setMidBoss(state);
     if (state) localStorage.setItem(MID_BOSS_KEY, JSON.stringify(state));
@@ -402,9 +454,13 @@ export function App() {
         setTeamEnemyIds(JSON.parse(localStorage.getItem('dl_teamEnemyIds') || '[]'));
         setOwnedItems(JSON.parse(localStorage.getItem('dl_ownedItems') || '[]'));
         setSoldItems(JSON.parse(localStorage.getItem(SOLD_ITEMS_KEY) || '[]'));
+        setPlanSwaps(JSON.parse(localStorage.getItem(PLAN_SWAPS_KEY) || '[]'));
         setFedEnemyIds(JSON.parse(localStorage.getItem(FED_ENEMIES_KEY) || '[]'));
         setBoard(JSON.parse(localStorage.getItem(BOARD_KEY) || 'null'));
         setMidBoss(JSON.parse(localStorage.getItem(MID_BOSS_KEY) || 'null'));
+        const seenAt = Number(localStorage.getItem(SCOREBOARD_SEEN_KEY));
+        setScoreboardSeenAt(seenAt > 0 ? seenAt : null);
+        setPlayerItems(JSON.parse(localStorage.getItem(PLAYER_ITEMS_KEY) || '{}'));
         setLockedNext(JSON.parse(localStorage.getItem('dl_lockedNext') || 'null'));
         setInventoryStatus(JSON.parse(localStorage.getItem('dl_inventoryStatus') || 'null'));
       } catch {
@@ -489,6 +545,8 @@ export function App() {
 
   // Match clock (extrapolated between two readings)
   const clockS = board?.clock ? Math.floor(clockAt(board.clock, nowMs)) : undefined;
+  // The clock by the minute: the push windows of a spike (SPIKES) and the due times do not need the second
+  const clockMinuteS = clockS === undefined ? undefined : Math.floor(clockS / 60) * 60;
 
   // Laning ends at 10 min (the clock, else about 6,400 souls spent). Latched for the match: the clock is forgotten 15 s
   // after the top bar was last seen, and a lane counter must not come back with it
@@ -526,16 +584,58 @@ export function App() {
 
   const isFull = isInventoryFull(inventoryStatus);
 
+  // The #1 stays locked until it is bought or skipped (or the hero/build changes):
+  // new counters or a re-ordering of the queue only affect #2 and beyond.
+  const lockKey = `${myHeroId}|${activeBuild.id}`;
+  const lockedItemId = lockedNext?.key === lockKey ? lockedNext.itemId : null;
+
+  // The build planner (services/buildPlanner.ts): the active build adjusted to the match. Recomputed only when the
+  // game phase, the owned or sold items, the enemies' counters, the lock or the swaps change, never at the scan rate.
+  const planPhase = phaseAt(clockMinuteS ?? estimateClockS(soulsSpent));
+  const enemyCounters = useMemo(
+    () => [
+      ...tacticalPlan.priorityItems.map((r) => r.item.id),
+      ...tacticalPlan.matchupAlerts.flatMap((a) => a.counters.map((c) => c.item.id)),
+    ],
+    [tacticalPlan.priorityItems, tacticalPlan.matchupAlerts]
+  );
+  // The enemy team, once enough of it is known: the planner swaps items that suit it badly (from 4 voted enemies)
+  const enemyIds = useMemo(() => [...new Set([...laneEnemyIds, ...teamEnemyIds])], [laneEnemyIds, teamEnemyIds]);
+  const plan = useMemo(
+    () =>
+      planBuild({
+        build: activeBuild,
+        phase: planPhase,
+        ownedItems,
+        soldItems,
+        lockedItemId,
+        enemyCounters,
+        previousSwaps: planSwaps,
+        evidence: {
+          phaseStat: (itemId, phase) => getItemPhaseStat(myHeroId, itemId, phase),
+          stat: (itemId) => getHeroItemStat(myHeroId, itemId),
+          candidates: getHeroStatItemIds(myHeroId),
+          compScore: enemyIds.length >= 4 ? (itemId) => teamFit(myHeroId, enemyIds, itemId) : undefined,
+        },
+      }),
+    [activeBuild, planPhase, ownedItems, soldItems, lockedItemId, enemyCounters, planSwaps, myHeroId, enemyIds]
+  );
+  // A new swap is kept for the match (dl_planSwaps), written only when it changes
+  useEffect(() => {
+    if (isDedicatedOverlayWindow) return; // the main window writes, the overlay reads
+    if (JSON.stringify(plan.swaps) !== JSON.stringify(planSwaps)) storePlanSwaps(plan.swaps);
+  }, [isDedicatedOverlayWindow, plan.swaps, planSwaps, storePlanSwaps]);
+
   // Late items beyond the build (the queue goes on with them once the build runs out)
   const lateItems = useMemo(() => getHeroLateItems(myHeroId), [myHeroId]);
   const sellCandidates = useMemo(
     () =>
       getSellCandidates(
         inventoryStatus,
-        activeBuild,
+        plan.build,
         new Set([...tacticalPlan.priorityItems.map((r) => r.item.id), ...lateItems])
       ),
-    [inventoryStatus, activeBuild, tacticalPlan.priorityItems, lateItems]
+    [inventoryStatus, plan.build, tacticalPlan.priorityItems, lateItems]
   );
 
   // Owned items plus the components they consumed (owning Greater Expansion means Mystic Expansion is done)
@@ -547,19 +647,17 @@ export function App() {
     () =>
       spikeOrder(
         inBuyOrder(
-          getBuildItemIds(activeBuild),
+          getBuildItemIds(plan.build),
           (itemId) => getHeroItemStat(myHeroId, itemId)?.buyTimeS || undefined
         )
       ),
-    [activeBuild, myHeroId]
+    [plan.build, myHeroId]
   );
   // Hand-marked items ("Skip") count only once the scanner sees them (services/investments.ts)
   const investedItems = useMemo(
     () => investmentItems(ownedItems, readManualOwned(), inventoryStatus?.itemIds ?? null),
     [ownedItems, inventoryStatus]
   );
-  // The clock by the minute: the push windows of a spike (SPIKES) and the due times do not need the second
-  const clockMinuteS = clockS === undefined ? undefined : Math.floor(clockS / 60) * 60;
   const investment = useMemo(
     () => investmentProgress(buildSpikeOrder, investedItems, clockMinuteS),
     [buildSpikeOrder, investedItems, clockMinuteS]
@@ -574,7 +672,7 @@ export function App() {
   const { queue: rawNextToBuyQueue, counters: purchaseCounters } = useMemo(
     () =>
       computeBuyQueue({
-        build: activeBuild,
+        build: plan.build,
         priorityItems: tacticalPlan.priorityItems,
         matchupAlerts: tacticalPlan.matchupAlerts,
         laneOutlook: tacticalPlan.laneStrategy.outlook?.outlook,
@@ -586,13 +684,16 @@ export function App() {
         sellCandidates,
         investment,
         stat: (itemId) => getHeroItemStat(myHeroId, itemId),
+        phaseStat: (itemId, phase) => getItemPhaseStat(myHeroId, itemId, phase),
+        swaps: plan.swaps,
+        demoted: plan.demoted,
         clockS: clockMinuteS,
         laneOver,
         soldItems,
         lateItems,
       }),
     [
-      activeBuild,
+      plan,
       tacticalPlan.priorityItems,
       tacticalPlan.matchupAlerts,
       tacticalPlan.laneStrategy.outlook,
@@ -611,10 +712,6 @@ export function App() {
     ]
   );
 
-  // The #1 stays locked until it is bought or skipped (or the hero/build changes):
-  // new counters or a re-ordering of the queue only affect #2 and beyond.
-  const lockKey = `${myHeroId}|${activeBuild.id}`;
-  const lockedItemId = lockedNext?.key === lockKey ? lockedNext.itemId : null;
 
   useEffect(() => {
     if (isDedicatedOverlayWindow) return; // the overlay follows the main window's lock
@@ -735,6 +832,14 @@ export function App() {
   }, [nextToBuyQueue, slotPlans, currentSouls]);
 
   useEffect(() => {
+    logState(
+      'PLAN',
+      `phase=${planPhase} remplacés=[${plan.swaps.map((sw) => `${sw.fromId}→${sw.toId} +${(sw.gain * 100).toFixed(1)}`).join(', ')}] ` +
+        `repoussés=[${plan.demoted.map((d) => d.itemId).join(', ')}] vers=[${plan.heading.join(', ')}]`
+    );
+  }, [plan, planPhase]);
+
+  useEffect(() => {
     const deadSlots = (slots: TeamBoard['allies']) =>
       slots.flatMap((s, i) => (s.dead ? [`${i}:${s.heroId ?? '?'}`] : [])).join(',');
     // Written when it changes: the clock only to the minute, or this line would come every second
@@ -786,14 +891,18 @@ export function App() {
     snapshotRef.current = { ...snapshotRef.current, ownedItems: [], soldItems: [], inventoryStatus: null };
     setOwnedItems([]);
     storeSoldItems([]);
+    storePlanSwaps([]);
     setInventoryStatus(null);
     storeFedEnemies([]);
     storeMidBoss(null);
+    storeScoreboardSeenAt(null);
+    trackerRef.current.resetPlayerItems();
+    storePlayerItems({});
     setLaneOverLatched(false);
     // A new match starts from the queue's head, not from the item locked at the end of the last one
     setLockedNext(null);
     localStorage.removeItem('dl_lockedNext');
-  }, [storeFedEnemies, storeMidBoss, storeSoldItems]);
+  }, [storeFedEnemies, storeMidBoss, storePlanSwaps, storePlayerItems, storeScoreboardSeenAt, storeSoldItems]);
 
   const boardJsonRef = useRef<string>(JSON.stringify(board));
 
@@ -821,6 +930,7 @@ export function App() {
         localStorage.setItem('dl_ownedItems', JSON.stringify(p.ownedItems));
       }
       if (p.soldItems !== undefined) storeSoldItems(p.soldItems);
+      if (update.playerItems) storePlayerItems(update.playerItems);
       setFormatIssue((prev) =>
         update.formatIssue
           ? prev && prev.width === update.formatIssue.width && prev.height === update.formatIssue.height
@@ -836,7 +946,7 @@ export function App() {
         localStorage.setItem(BOARD_KEY, boardJson);
       }
     },
-    [clearOwnedItems, lockHero, storeSoldItems]
+    [clearOwnedItems, lockHero, storePlayerItems, storeSoldItems]
   );
 
 
@@ -980,6 +1090,12 @@ export function App() {
         } catch (err) {
           console.warn('Journal de partie :', err);
         }
+        // Scoreboard seen: the "Hold TAB" reminder goes away (stored every 5 s at most, the overlay reads it)
+        const seenAt = Date.now();
+        if (detection.scoreboardOpen && seenAt - scoreboardSeenWriteRef.current >= 5000) {
+          scoreboardSeenWriteRef.current = seenAt;
+          storeScoreboardSeenAt(seenAt);
+        }
       } finally {
         releaseGameFrame(frame);
       }
@@ -998,7 +1114,7 @@ export function App() {
     } finally {
       isScanningRef.current = false;
     }
-  }, [selectedSourceId, buildItemIds, isDiagnosticsOpen, applyMatchUpdate]);
+  }, [selectedSourceId, buildItemIds, isDiagnosticsOpen, applyMatchUpdate, storeScoreboardSeenAt]);
 
   // Run initial scan + ultra-fast silent background scan every 350ms (near-instantaneous item updates)
   useEffect(() => {
@@ -1162,9 +1278,15 @@ export function App() {
     const meta = getHeroMetaInfo(myHeroId);
     if (!stat || !meta) return null;
     const pick = `${Math.round(stat.pickRate * 100)}${lang === 'fr' ? ' %' : '%'}`;
+    // At equal souls in the current phase (or the one players usually buy it in), when the data has it
+    // (data/itemPhaseStats.ts): the plain win rate flatters the late items bought by players already ahead
+    const phase = phaseAt(clockS ?? stat.buyTimeS);
+    const phaseStat = getItemPhaseStat(myHeroId, entry.item.id, phase);
     const parts = [
       t('why.meta', pick, rankLabel(meta.badgeMin, lang), myHero.name),
-      t('why.winRate', formatPercent(stat.winRate, lang)),
+      phaseStat
+        ? t('why.phaseWinRate', formatPercent(phaseStat.winRate, lang), phase)
+        : t('why.winRate', formatPercent(stat.winRate, lang)),
     ];
     if (stat.buyTimeS > 0) parts.push(t('why.buyTime', formatDuration(stat.buyTimeS)));
     return parts.join(' · ');
@@ -1357,6 +1479,11 @@ export function App() {
         <span title={t(laneOver ? 'now.phaseTeamTitle' : 'now.phaseLaneTitle')}>
           {t(laneOver ? 'now.phaseTeam' : 'now.phaseLane')}
         </span>
+        {needsScoreboardLook(clockS, scoreboardSeenAt, nowMs) && (
+          <Badge tone="accent" solid title={t('scoreboard.reminderTitle')} className="tabular-nums">
+            ⌨ {t('scoreboard.reminder')}
+          </Badge>
+        )}
         <span className={midBossAlive ? 'text-choice-300' : ''}>
           🐉{' '}
           {midBossAlive
@@ -1531,6 +1658,7 @@ export function App() {
                   <ShoppingCart className="w-3 h-3 text-accent-400" /> {t('overlay.buyNow')}
                 </span>
                 <InvestmentLine investment={investment} clockS={clockS} compact />
+                <PlanHeading heading={plan.heading} swaps={plan.swaps} items={ITEMS} compact />
                 {nextToBuyQueue.slice(0, 3).map((entry, idx) => {
                   const canAfford = currentSouls !== null && currentSouls >= entry.item.cost;
                   const shortName = entry.item.name.split('(')[0].trim();
@@ -1780,6 +1908,9 @@ export function App() {
                     selected={h.id === myHeroId}
                     selectedClassName="bg-accent-500/25 border-accent-400 text-ink-strong"
                     onClick={() => {
+                      // Another hero = another match: the last one's items would be counted as mine, then all "sold"
+                      // (a recorded game: the new hero's key items never suggested). Mine come back from the scan.
+                      if (h.id !== myHeroId) clearOwnedItems();
                       setMyHeroId(h.id);
                       snapshotRef.current = { ...snapshotRef.current, myHeroId: h.id };
                       lockHero(true); // picked by hand: the scanner no longer changes it this match
@@ -2005,6 +2136,7 @@ export function App() {
                       )}
                     </div>
                     <InvestmentLine investment={investment} clockS={clockS} />
+                    <PlanHeading heading={plan.heading} swaps={plan.swaps} items={ITEMS} />
                   </div>
 
                   {/* The next purchase large, then #2–#4 (up to #6 on demand) */}
@@ -2113,6 +2245,30 @@ export function App() {
                               <span className="truncate">{open.ult.name.split('(')[0].trim()}</span>
                             </div>
                           )}
+                          {(() => {
+                            // Its real items, seen on the scoreboard (TAB): the only screen that shows them
+                            const seen = playerItems[open.enemyId];
+                            if (!seen || seen.items.length === 0) {
+                              return <p className="text-small text-ink-faint">⌨ {t('enemies.seenItemsNone')}</p>;
+                            }
+                            return (
+                              <div
+                                className="flex items-center gap-1.5 flex-wrap"
+                                title={t('enemies.seenItemsTitle', Math.floor((nowMs - seen.at) / 60_000))}
+                              >
+                                <span className="text-small font-semibold text-ink-muted shrink-0">{t('enemies.seenItems')}</span>
+                                {seen.items.map((id, i) => {
+                                  const item = ITEMS[id];
+                                  if (!item) return null;
+                                  return (
+                                    <span key={`${id}-${i}`} title={item.name.split('(')[0].trim()}>
+                                      <ItemArtworkIcon itemId={id} category={item.category} size={22} />
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
                           {open.counters.length > 0 ? (
                             <ul className="space-y-1.5">
                               {open.counters.map(({ item, reason }) => {

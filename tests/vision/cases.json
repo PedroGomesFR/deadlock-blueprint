@@ -840,6 +840,239 @@
         "frame": "2560x1440",
         "slots": ["extra_spirit", "enchanters_barrier", "superior_stamina", "rapid_recharge", "spiritual_overflow", "arctic_blast", "recharging_rush", "healbane", "greater_expansion", "transcendent_cooldown", "magic_carpet", "spirit_burn"]
       }
+    },
+    {
+      "name": "scoreboard_mid_game",
+      "description": "Scoreboard (TAB) mid-game on a recorded 2560x1440 game (reduced to 1080p): every player's items under the top bar, 12 of 12 players with items found. Crops: top bar, and the first item rows (y 300..420) without the player names.",
+      "parts": [
+        { "file": "frames/scoreboard_mid_game_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_mid_game_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": { "mode": "hud", "scoreboard": true }
+    },
+    {
+      "name": "scoreboard_early_0437",
+      "description": "Scoreboard at 4:37: 1 or 2 items per player, some of them active items with a dark corner (9 of 12 players found, 8 needed).",
+      "parts": [
+        { "file": "frames/scoreboard_early_0437_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_early_0437_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "rusted_barrel restorative_shot",
+          "extra_health mystic_regeneration",
+          "mystic_burst improved_spirit",
+          "healing_rite pristine_emblem",
+          "restorative_shot",
+          "extra_spirit extra_regen",
+          "?",
+          "extra_regen",
+          "mystic_burst battle_vest",
+          "monster_rounds",
+          "monster_rounds extra_stamina extra_spirit",
+          "mystic_burst mystic_regeneration"
+        ]
+      }
+    },
+    {
+      "name": "scoreboard_items_2051",
+      "description": "Scoreboard at 20:51 on a 2000x1125 screenshot: every player's items (crops without the player names).",
+      "simulateLayout": { "width": 2000, "height": 1125, "mode": "16:9" },
+      "parts": [
+        { "file": "frames/scoreboard_items_2051_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_items_2051_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "monster_rounds extra_regen spirit_strike melee_charge improved_spirit healbane spirit_lifesteal healing_booster lifestrike",
+          "monster_rounds enduring_speed bullet_lifesteal recharging_rush titanic_magazine improved_spirit swift_striker burst_fire surge_of_power",
+          "restorative_shot extra_regen close_quarters melee_charge stalker battle_vest bullet_resist_shredder warp_stone hunters_aura",
+          "monster_rounds extra_charge extra_stamina intensifying_magazine enchanters_barrier healbane mystic_slow return_fire mystic_vulnerability improved_cooldown",
+          "headshot_booster improved_spirit recharging_rush healbane swift_striker sharpshooter rapid_recharge",
+          "? improved_spirit trophy_collector enchanters_barrier healbane mystic_vulnerability spirit_lifesteal duration_extender torment_pulse rapid_recharge",
+          "extra_charge mystic_reach intensifying_magazine improved_spirit spirit_lifesteal mystic_vulnerability enduring_speed duration_extender healbane",
+          "enchanters_barrier trophy_collector improved_spirit enduring_speed improved_burst spirit_snatch",
+          "? improved_spirit spirit_lifesteal mystic_vulnerability toxic_bullets superior_duration spirit_rend",
+          "enchanters_barrier rapid_recharge fortitude boundless_spirit",
+          "extra_spirit swift_striker active_reload battle_vest bullet_resist_shredder duration_extender bullet_lifesteal fortitude burst_fire",
+          "restorative_shot swift_striker fleetfoot sharpshooter burst_fire rapid_recharge counterspell"
+        ]
+      }
+    },
+    {
+      "name": "scoreboard_items_shifted_column_1440p",
+      "description": "Scoreboard of a recorded 2560x1440 game: Deadman Danny's column sits ~5 px lower than the others (each column finds its own first row).",
+      "simulateLayout": { "width": 2560, "height": 1440, "mode": "16:9" },
+      "parts": [
+        { "file": "frames/scoreboard_items_shifted_column_1440p_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_items_shifted_column_1440p_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "restorative_shot close_quarters sprint_boots mystic_reach cultist_sacrifice superior_duration",
+          "extended_magazine extra_regen improved_spirit enduring_speed spirit_lifesteal toxic_bullets",
+          "extra_spirit extra_charge radiant_regeneration",
+          "high_velocity_mag mystic_reach improved_spirit reactive_barrier",
+          "restorative_shot close_quarters rapid_rounds titanic_magazine enduring_speed",
+          "extra_stamina sprint_boots mystic_slow rapid_recharge",
+          "mystic_burst spirit_strike trophy_collector",
+          "mystic_burst mystic_reach titanic_magazine quicksilver_reload",
+          "? mystic_regeneration extra_charge mystic_reach mystic_vulnerability torment_pulse",
+          "? extra_charge extra_spirit melee_lifesteal healing_rite spirit_strike mystic_reach mystic_burst ?",
+          "monster_rounds rapid_rounds titanic_magazine tesla_bullets",
+          "extra_health mystic_reach mystic_burst extra_stamina improved_spirit spirit_sap"
+        ]
+      }
+    },
+    {
+      "name": "scoreboard_items_mid_1440p",
+      "description": "Scoreboard mid-game, recorded 2560x1440 game: 12 players, active items drawn round with their label.",
+      "simulateLayout": { "width": 2560, "height": 1440, "mode": "16:9" },
+      "parts": [
+        { "file": "frames/scoreboard_items_mid_1440p_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_items_mid_1440p_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "improved_spirit spirit_shielding healbane mystic_shot weapon_shielding reactive_barrier slowing_hex rapid_recharge improved_burst superior_duration transcendent_cooldown",
+          "weapon_shielding spirit_shielding duration_extender fortitude greater_expansion radiant_regeneration bullet_resilience spirit_resilience torment_pulse colossus",
+          "quicksilver_reload swift_striker improved_burst superior_stamina spirit_rend debuff_remover greater_expansion spirit_burn boundless_spirit transcendent_cooldown",
+          "pristine_emblem trophy_collector healbane knockdown superior_cooldown rapid_recharge healing_nova greater_expansion vortex_web divine_barrier",
+          "extra_spirit mystic_shot weapon_shielding enchanters_barrier mystic_vulnerability spirit_lifesteal torment_pulse superior_stamina toxic_bullets tesla_bullets spirit_resilience",
+          "improved_spirit healing_booster enduring_speed improved_cooldown torment_pulse spirit_resilience infuser escalating_exposure",
+          "bullet_resist_shredder trophy_collector titanic_magazine weakening_headshot reactive_barrier enduring_speed sharpshooter burst_fire superior_duration spellslinger leech",
+          "extra_regen spirit_shielding healbane weapon_shielding suppressor pristine_emblem torment_pulse greater_expansion superior_cooldown spiritual_overflow",
+          "mystic_burst battle_vest quicksilver_reload improved_cooldown heroic_aura fortitude diviners_kevlar spellbreaker unstoppable",
+          "monster_rounds intensifying_magazine healbane arcane_surge healing_booster rapid_recharge greater_expansion boundless_spirit escalating_exposure transcendent_cooldown",
+          "arcane_surge spirit_shielding superior_duration greater_expansion escalating_exposure infuser unstoppable boundless_spirit",
+          "extra_spirit sprint_boots spirit_lifesteal radiant_regeneration greater_expansion improved_burst escalating_exposure spirit_burn transcendent_cooldown"
+        ]
+      }
+    },
+    {
+      "name": "scoreboard_items_late_1440p",
+      "description": "Scoreboard late in the same game as scoreboard_items_2051, recorded at 2560x1440.",
+      "simulateLayout": { "width": 2560, "height": 1440, "mode": "16:9" },
+      "parts": [
+        { "file": "frames/scoreboard_items_late_1440p_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_items_late_1440p_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "monster_rounds extra_regen melee_charge improved_spirit healbane spirit_lifesteal healing_booster lifestrike spirit_snatch fortitude",
+          "extra_regen enduring_speed bullet_lifesteal recharging_rush titanic_magazine improved_spirit swift_striker burst_fire surge_of_power toxic_bullets tesla_bullets",
+          "restorative_shot extra_regen close_quarters melee_charge stalker battle_vest bullet_resist_shredder warp_stone hunters_aura",
+          "monster_rounds extra_stamina intensifying_magazine enchanters_barrier healbane mystic_slow return_fire mystic_vulnerability improved_cooldown rapid_recharge ?",
+          "headshot_booster improved_spirit recharging_rush healbane swift_striker duration_extender return_fire sharpshooter rapid_recharge superior_stamina",
+          "mystic_reach trophy_collector enchanters_barrier healbane mystic_vulnerability spirit_lifesteal duration_extender torment_pulse rapid_recharge superior_cooldown boundless_spirit",
+          "intensifying_magazine spirit_lifesteal mystic_vulnerability enduring_speed duration_extender healbane suppressor rapid_recharge greater_expansion boundless_spirit",
+          "enchanters_barrier trophy_collector enduring_speed improved_burst spirit_snatch boundless_spirit spirit_burn",
+          "extended_magazine improved_spirit toxic_bullets superior_duration spirit_rend spiritual_overflow escalating_exposure",
+          "enchanters_barrier improved_cooldown rapid_recharge fortitude improved_burst greater_expansion superior_duration",
+          "extra_spirit swift_striker active_reload battle_vest bullet_resist_shredder duration_extender bullet_lifesteal fortitude burst_fire capacitor",
+          "restorative_shot swift_striker fleetfoot titanic_magazine bullet_lifesteal sharpshooter burst_fire rapid_recharge counterspell glass_cannon"
+        ]
+      }
+    },
+    {
+      "name": "scoreboard_items_2051_ultrawide",
+      "description": "The 20:51 scoreboard on a 3440x1440 ultrawide capture (HUD scaled to the height, centred).",
+      "simulateLayout": { "width": 3440, "height": 1440, "mode": "ultrawide" },
+      "parts": [
+        { "file": "frames/scoreboard_items_2051_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_items_2051_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "monster_rounds extra_regen spirit_strike melee_charge improved_spirit healbane spirit_lifesteal healing_booster lifestrike",
+          "monster_rounds enduring_speed bullet_lifesteal recharging_rush titanic_magazine improved_spirit swift_striker burst_fire surge_of_power",
+          "restorative_shot extra_regen close_quarters melee_charge stalker battle_vest bullet_resist_shredder warp_stone hunters_aura",
+          "monster_rounds extra_charge extra_stamina intensifying_magazine enchanters_barrier healbane mystic_slow return_fire mystic_vulnerability improved_cooldown",
+          "headshot_booster improved_spirit recharging_rush healbane swift_striker sharpshooter rapid_recharge",
+          "mystic_reach improved_spirit trophy_collector enchanters_barrier healbane mystic_vulnerability spirit_lifesteal duration_extender torment_pulse rapid_recharge",
+          "extra_charge mystic_reach intensifying_magazine improved_spirit spirit_lifesteal mystic_vulnerability enduring_speed duration_extender healbane",
+          "enchanters_barrier trophy_collector improved_spirit enduring_speed improved_burst spirit_snatch",
+          "? improved_spirit spirit_lifesteal mystic_vulnerability toxic_bullets superior_duration spirit_rend",
+          "enchanters_barrier rapid_recharge fortitude boundless_spirit",
+          "extra_spirit swift_striker active_reload battle_vest bullet_resist_shredder duration_extender bullet_lifesteal fortitude burst_fire",
+          "restorative_shot swift_striker fleetfoot sharpshooter burst_fire rapid_recharge counterspell"
+        ]
+      }
+    },
+    {
+      "name": "scoreboard_items_2051_16x10_hud_height_stretched_1440p",
+      "description": "The 20:51 scoreboard with the game at 2304x1440 (16:10) stretched to a 2560x1440 screen (HUD scaled to the height): the scoreboard is widened like the top bar.",
+      "simulateLayout": { "width": 2304, "height": 1440, "mode": "height-scaled", "display": { "width": 2560, "height": 1440, "fit": "stretch" } },
+      "parts": [
+        { "file": "frames/scoreboard_items_2051_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_items_2051_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "monster_rounds extra_regen spirit_strike melee_charge improved_spirit healbane spirit_lifesteal healing_booster lifestrike",
+          "monster_rounds enduring_speed bullet_lifesteal recharging_rush titanic_magazine improved_spirit swift_striker burst_fire surge_of_power",
+          "restorative_shot extra_regen close_quarters melee_charge stalker battle_vest bullet_resist_shredder warp_stone hunters_aura",
+          "monster_rounds extra_charge extra_stamina intensifying_magazine enchanters_barrier healbane mystic_slow return_fire mystic_vulnerability improved_cooldown",
+          "headshot_booster improved_spirit recharging_rush healbane swift_striker sharpshooter rapid_recharge",
+          "mystic_reach improved_spirit trophy_collector enchanters_barrier healbane mystic_vulnerability spirit_lifesteal duration_extender torment_pulse rapid_recharge",
+          "extra_charge mystic_reach intensifying_magazine improved_spirit spirit_lifesteal mystic_vulnerability enduring_speed duration_extender healbane",
+          "enchanters_barrier trophy_collector improved_spirit enduring_speed improved_burst spirit_snatch",
+          "extended_magazine improved_spirit spirit_lifesteal mystic_vulnerability toxic_bullets superior_duration spirit_rend",
+          "enchanters_barrier rapid_recharge fortitude boundless_spirit",
+          "extra_spirit swift_striker active_reload battle_vest bullet_resist_shredder duration_extender bullet_lifesteal fortitude burst_fire",
+          "restorative_shot swift_striker fleetfoot sharpshooter burst_fire rapid_recharge counterspell"
+        ]
+      }
+    },
+    {
+      "name": "scoreboard_items_mid_2k_16x10",
+      "description": "The mid-game scoreboard on a native 2560x1600 (16:10) capture, HUD scaled to the height.",
+      "simulateLayout": { "width": 2560, "height": 1600, "mode": "height-scaled" },
+      "parts": [
+        { "file": "frames/scoreboard_items_mid_1440p_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/scoreboard_items_mid_1440p_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": {
+        "mode": "hud",
+        "scoreboard": true,
+        "scoreboardItems": [
+          "improved_spirit spirit_shielding healbane mystic_shot weapon_shielding reactive_barrier slowing_hex rapid_recharge improved_burst superior_duration transcendent_cooldown",
+          "weapon_shielding spirit_shielding duration_extender fortitude greater_expansion radiant_regeneration bullet_resilience spirit_resilience torment_pulse colossus",
+          "quicksilver_reload swift_striker improved_burst superior_stamina spirit_rend debuff_remover greater_expansion spirit_burn boundless_spirit transcendent_cooldown",
+          "pristine_emblem trophy_collector healbane knockdown superior_cooldown rapid_recharge healing_nova greater_expansion vortex_web divine_barrier",
+          "extra_spirit mystic_shot weapon_shielding enchanters_barrier mystic_vulnerability spirit_lifesteal torment_pulse superior_stamina toxic_bullets tesla_bullets spirit_resilience",
+          "improved_spirit healing_booster enduring_speed improved_cooldown torment_pulse spirit_resilience infuser escalating_exposure",
+          "bullet_resist_shredder trophy_collector titanic_magazine weakening_headshot reactive_barrier enduring_speed sharpshooter burst_fire superior_duration spellslinger leech",
+          "extra_regen spirit_shielding healbane weapon_shielding suppressor pristine_emblem torment_pulse greater_expansion superior_cooldown spiritual_overflow",
+          "mystic_burst battle_vest quicksilver_reload improved_cooldown heroic_aura fortitude diviners_kevlar spellbreaker unstoppable",
+          "monster_rounds intensifying_magazine healbane arcane_surge healing_booster rapid_recharge greater_expansion boundless_spirit escalating_exposure transcendent_cooldown",
+          "arcane_surge spirit_shielding superior_duration greater_expansion escalating_exposure infuser unstoppable boundless_spirit",
+          "extra_spirit sprint_boots spirit_lifesteal radiant_regeneration greater_expansion improved_burst escalating_exposure spirit_burn transcendent_cooldown"
+        ]
+      }
+    },
+    {
+      "name": "green_scene_no_scoreboard",
+      "description": "No scoreboard, a green-lit scene behind the HUD: without the check of the panel right of each icon, its green read as vitality corners in 8 columns, enough to pass for the scoreboard.",
+      "parts": [
+        { "file": "frames/green_scene_no_scoreboard_top.jpg", "x": 0, "y": 0 },
+        { "file": "frames/green_scene_no_scoreboard_board.jpg", "x": 330, "y": 300 }
+      ],
+      "expect": { "mode": "hud", "scoreboard": false }
     }
   ]
 }
